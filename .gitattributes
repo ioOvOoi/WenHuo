@@ -1,0 +1,6 @@
+# 一律 LF 入库，避免 Windows 与 WSL 各写一份时整树抖动。
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.gif binary
+*.webp binary

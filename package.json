@@ -1,0 +1,25 @@
+{
+  "name": "wenhuo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "文火：渐进阅读与间隔重复",
+  "engines": {
+    "node": ">=26"
+  },
+  "bin": {
+    "wh": "./cli/main.ts",
+    "wenhuo": "./cli/main.ts"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "tsc --noEmit && node --test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^6.0.3"
+  },
+  "dependencies": {
+    "ts-fsrs": "^6.0.1"
+  }
+}

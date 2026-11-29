@@ -1,0 +1,289 @@
+/**
+ * CLI 集成测试：在临时库里真的走一天。
+ */
+
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { run } from "./run.ts";
+import { setSink } from "./render.ts";
+
+const CRLF_NOTE =
+  "---\r\ntitle: 某文\r\n---\r\n\r\n# 某文\r\n\r\n第一段。==这句话要切开。==\r\n\r\n第二段。\r\n";
+
+let root = "";
+let printed: string[] = [];
+const originalSink = (text: string) => process.stdout.write(text);
+
+async function invoke(...argv: string[]): Promise<{ code: number; text: string }> {
+  printed = [];
+  const code = await run(argv);
+  return { code, text: printed.join("") };
+}
+
+before(async () => {
+  root = await mkdtemp(join(tmpdir(), "wh-cli-"));
+  process.chdir(root);
+  setSink((text) => printed.push(text));
+});
+
+after(async () => {
+  setSink(originalSink);
+  process.chdir(tmpdir());
+  await rm(root, { recursive: true, force: true });
+});
+
+beforeEach(async () => {
+  await rm(join(root, ".WenHuo"), { recursive: true, force: true });
+  await rm(join(root, "sub"), { recursive: true, force: true });
+  await mkdir(join(root, "sub"), { recursive: true });
+  await writeFile(join(root, "sub", "某文.md"), CRLF_NOTE, "utf8");
+  await writeFile(join(root, "sub", "随笔.md"), "没有 frontmatter 的笔记。\n", "utf8");
+});
+
+test("init 建两个空流水", async () => {
+  const { code } = await invoke("init");
+  assert.equal(code, 0);
+  const files = await readdir(join(root, ".WenHuo"));
+  assert.deepEqual(files.sort(), ["readlog.ndjson", "revlog.ndjson"]);
+});
+
+test("queue 把未认领的笔记当文章", async () => {
+  await invoke("init");
+  const { code, text } = await invoke("queue", "--json");
+  assert.equal(code, 0);
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.entries.length, 2);
+  assert.deepEqual(
+    parsed.entries.map((entry: { path: string; category: string; id: string | null }) => [
+      entry.path,
+      entry.category,
+      entry.id,
+    ]),
+    [
+      ["sub/某文.md", "article", null],
+      ["sub/随笔.md", "article", null],
+    ],
+  );
+});
+
+test("read 写一行 id，保 CRLF，并把正文打出来", async () => {
+  await invoke("init");
+  const { code, text } = await invoke("read", "sub/某文.md");
+  assert.equal(code, 0);
+  assert.match(text, /第一段。这句话要切开。/);
+  assert.equal(text.includes("=="), false);
+
+  const after = await readFile(join(root, "sub", "某文.md"), "utf8");
+  assert.match(after, /\r\nwh: "[0-9a-f]{8}"\r\n/);
+  const withoutId = after.replace(/\r\nwh: "[0-9a-f]{8}"/, "");
+  assert.equal(withoutId, CRLF_NOTE);
+});
+
+test("读过的今天不再进队列", async () => {
+  await invoke("init");
+  await invoke("read", "sub/某文.md");
+  const { text } = await invoke("queue", "--json");
+  const parsed = JSON.parse(text);
+  assert.deepEqual(
+    parsed.entries.map((entry: { path: string }) => entry.path),
+    ["sub/随笔.md"],
+  );
+});
+
+test("流水一行一条，没有空行", async () => {
+  await invoke("init");
+  await invoke("read", "sub/某文.md");
+  const log = await readFile(join(root, ".WenHuo", "readlog.ndjson"), "utf8");
+  assert.ok(log.endsWith("\n"));
+  const lines = log.split("\n").filter((line) => line !== "");
+  assert.equal(lines.length, 1);
+  for (const line of lines) JSON.parse(line);
+});
+
+test("extract 把高亮切成切片，带引用与来源", async () => {
+  await invoke("init");
+  await invoke("read", "sub/某文.md");
+  const { code, text } = await invoke("extract", "sub/某文.md", "--json");
+  assert.equal(code, 0);
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.created.length, 1);
+  const slice = await readFile(join(root, parsed.created[0]), "utf8");
+  assert.match(slice, /^---\nwh: "[0-9a-f]{8}"\n---\n\n> 这句话要切开。\n\n来源：\[\[某文\]\]\n$/);
+});
+
+test("extract 重复跑不重复切", async () => {
+  await invoke("init");
+  await invoke("extract", "sub/某文.md");
+  const { text } = await invoke("extract", "sub/某文.md", "--json");
+  const parsed = JSON.parse(text);
+  assert.deepEqual(parsed.created, []);
+  assert.equal(parsed.skipped, 1);
+});
+
+test("extract --dry-run 不写文件", async () => {
+  await invoke("init");
+  const { text } = await invoke("extract", "sub/某文.md", "--dry-run", "--json");
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.created.length, 1);
+  assert.equal(parsed.dryRun, true);
+  const files = await readdir(join(root, "sub"), { recursive: true });
+  assert.equal(files.some((name) => String(name).includes("切片-")), false);
+});
+
+test("正文没有高亮时报错", async () => {
+  await invoke("init");
+  const { code } = await invoke("extract", "sub/随笔.md");
+  assert.equal(code, 1);
+});
+
+test("今天切的切片次日才入队", async () => {
+  await invoke("init");
+  await invoke("read", "sub/某文.md");
+  await invoke("extract", "sub/某文.md");
+  const today = JSON.parse((await invoke("queue", "--json")).text);
+  const paths = today.entries.map((entry: { path: string }) => entry.path);
+  assert.equal(paths.some((path: string) => path.includes("切片-")), false);
+});
+
+test("extract 拒绝不存在的笔记", async () => {
+  await invoke("init");
+  const { code } = await invoke("extract", "sub/不存在.md");
+  assert.equal(code, 1);
+});
+
+test("priority 与 retire 生效", async () => {
+  await invoke("init");
+  await invoke("priority", "sub/随笔.md", "20");
+  await invoke("retire", "sub/随笔.md");
+  const { text } = await invoke("queue", "--json");
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.entries.some((entry: { path: string }) => entry.path === "sub/随笔.md"), false);
+});
+
+test("priority 的目录形式默认只报不写", async () => {
+  await invoke("init");
+  const { code, text } = await invoke("priority", "sub", "30", "--json");
+  assert.equal(code, 0);
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.written, false);
+  assert.equal(parsed.notes.length, 2);
+  const queue = await invoke("queue", "--json");
+  assert.deepEqual(
+    JSON.parse(queue.text).entries.map((entry: { priority: number }) => entry.priority),
+    [50, 50],
+  );
+});
+
+test("priority 的目录形式加 --yes 才落盘", async () => {
+  await invoke("init");
+  const { text } = await invoke("priority", "sub", "30", "--yes", "--json");
+  assert.equal(JSON.parse(text).written, true);
+  const queue = await invoke("queue", "--json");
+  assert.deepEqual(
+    JSON.parse(queue.text).entries.map((entry: { priority: number }) => entry.priority),
+    [30, 30],
+  );
+});
+
+test("priority 的目录形式会给整批认领", async () => {
+  await invoke("init");
+  await invoke("priority", "sub", "30", "--yes");
+  const note = await readFile(join(root, "sub", "随笔.md"), "utf8");
+  assert.match(note, /^---\nwh: "[0-9a-f]{8}"\n---\n/);
+});
+
+test("priority 拒绝不存在的目录", async () => {
+  await invoke("init");
+  const { code } = await invoke("priority", "没有这个目录", "30", "--yes");
+  assert.equal(code, 1);
+});
+
+test("doctor 在干净库上不报问题", async () => {
+  await invoke("init");
+  await invoke("read", "sub/某文.md");
+  await invoke("extract", "sub/某文.md");
+  const { code, text } = await invoke("doctor", "--json");
+  assert.equal(code, 0);
+  const parsed = JSON.parse(text);
+  assert.deepEqual(parsed.findings, []);
+  assert.equal(parsed.notes, 3);
+});
+
+test("不认识命令时退出码非零", async () => {
+  const { code } = await invoke("不存在的命令");
+  assert.equal(code, 1);
+});
+
+test("wh 不带参数就是看队列", async () => {
+  await invoke("init");
+  const bare = await invoke();
+  const named = await invoke("queue");
+  assert.equal(bare.code, 0);
+  assert.equal(bare.text, named.text);
+  assert.match(bare.text, /今日队列/);
+});
+
+test("next 读队列第一条，不用打路径", async () => {
+  await invoke("init");
+  const { code, text } = await invoke("next", "--json");
+  assert.equal(code, 0);
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.path, "sub/某文.md");
+  assert.equal(parsed.reps, 1);
+
+  const second = JSON.parse((await invoke("next", "--json")).text);
+  assert.equal(second.path, "sub/随笔.md");
+});
+
+test("next 在没有可读的时报错", async () => {
+  await invoke("init");
+  await invoke("next");
+  await invoke("next");
+  const { code } = await invoke("next");
+  assert.equal(code, 1);
+});
+
+test("cut 切刚读那篇的高亮", async () => {
+  await invoke("init");
+  await invoke("next");
+  const { code, text } = await invoke("cut", "--json");
+  assert.equal(code, 0);
+  assert.equal(JSON.parse(text).created.length, 1);
+});
+
+test("done 了结刚读那篇", async () => {
+  await invoke("init");
+  await invoke("next");
+  const { code, text } = await invoke("done", "--json");
+  assert.equal(code, 0);
+  assert.equal(JSON.parse(text).retired, true);
+});
+
+test("later 默认推一天，也可指定天数", async () => {
+  await invoke("init");
+  const first = JSON.parse((await invoke("next", "--json")).text);
+  const one = JSON.parse((await invoke("later", "--json")).text);
+  assert.equal(one.days, 1);
+  assert.equal(one.dueBefore, first.due);
+  assert.equal(one.postponedTo, shift(first.due, 1));
+
+  const three = JSON.parse((await invoke("later", "3", "--json")).text);
+  assert.equal(three.days, 3);
+  assert.equal(three.dueBefore, one.postponedTo);
+  assert.equal(three.postponedTo, shift(one.postponedTo, 3));
+});
+
+test("还没读就 cut 会报错", async () => {
+  await invoke("init");
+  const { code } = await invoke("cut");
+  assert.equal(code, 1);
+});
+
+function shift(day: string, days: number): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
