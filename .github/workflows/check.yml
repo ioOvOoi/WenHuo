@@ -1,0 +1,20 @@
+# 每次推送与合并请求都跑一遍仓库自己的检查命令。
+# 存在的理由：主分支一度没有任何护栏，测试只在本地 `npm run check` 里跑过。
+name: check
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - run: npm run check
