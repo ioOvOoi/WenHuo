@@ -1,6 +1,6 @@
 # 0035 终端呈现只做三件事
 
-Status: accepted
+Status: superseded by ADR 0038（终端呈现认得图片、公式与注释）
 Date: 2026-11-30
 
 `wh read` / `wh next` 在终端里呈现正文时只做三件事：

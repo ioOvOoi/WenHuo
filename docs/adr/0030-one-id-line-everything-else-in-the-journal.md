@@ -1,6 +1,6 @@
 # 文件里只写一行 id，其余状态全在日志
 
-- Status: partially superseded by ADR 0031（`claim` 事件已取消）
+- Status: superseded by ADR 0036（人能看懂的状态写进 frontmatter）
 - Supersedes: ADR 0020（流水记事件，frontmatter 记现状）
 
 文火对一篇笔记只做一次写入：在 frontmatter 里写一个 `wh: <id>`。除此之外——优先级、了结、父关系、阅读点、到期日、间隔、复习次数——全部只存在于 `.WenHuo/` 的日志里。
