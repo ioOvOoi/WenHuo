@@ -1,0 +1,184 @@
+/**
+ * 参数解析与分发。人的默认输出在 stdout，错误在 stderr，失败退出码非零。
+ */
+
+import {
+  commandCut,
+  commandDoctor,
+  commandDone,
+  commandExtract,
+  commandInit,
+  commandLater,
+  commandNext,
+  commandPoint,
+  commandPriority,
+  commandQueue,
+  commandRead,
+  commandRetire,
+} from "./commands.ts";
+import { out, raw, setJsonMode } from "./render.ts";
+import { CliError } from "./store.ts";
+
+const HELP = `文火 wh —— 把一本 Markdown 库变成一条可读完的队列
+
+一天怎么过：
+  wh                                看今日队列
+  wh next                           读队列第一条（不用打路径）
+  wh cut                            把刚读那篇里的 ==高亮== 切成切片
+  wh later [天数]                   把刚读那篇推迟（默认 1 天）
+  wh done                           了结刚读那篇
+
+指定某一篇：
+  wh read <笔记>                    读指定一篇
+  wh point <笔记> <原文>            记阅读点
+  wh extract <笔记>                 切指定一篇的高亮
+  wh priority <笔记|目录> <0-100>    改优先级；目录形式默认只报不写
+  wh retire <笔记>                  了结指定一篇
+
+看清库的状态：
+  wh init                           建 .WenHuo 与两个空流水
+  wh queue [--limit N]              今日队列（等同 wh）
+  wh doctor                         体检：重复 id、缺父、环、孤儿 id、坏行
+
+通用选项：
+  --json        机器读的输出，字段名与 core 类型同名
+  --root <目录> 指定库根，默认从当前目录向上找
+  --one         extract 只切第一处还没切过的高亮
+  --dry-run     extract 只报将要切什么，不写文件
+  --yes         priority 的目录形式真写入
+`;
+
+interface Parsed {
+  readonly command: string;
+  readonly positional: string[];
+  readonly flags: Map<string, string | true>;
+}
+
+function parse(argv: readonly string[]): Parsed {
+  const command = argv[0] ?? "queue";
+  const positional: string[] = [];
+  const flags = new Map<string, string | true>();
+  const start = argv.length === 0 ? 0 : 1;
+  for (let i = start; i < argv.length; i++) {
+    const arg = argv[i] as string;
+    if (!arg.startsWith("--")) {
+      positional.push(arg);
+      continue;
+    }
+    const name = arg.slice(2);
+    if (name === "json" || name === "help" || name === "one" || name === "dry-run" || name === "yes") {
+      flags.set(name, true);
+      continue;
+    }
+    const value = argv[i + 1];
+    if (value === undefined || value.startsWith("--")) {
+      throw new CliError(`选项 --${name} 需要一个值。`);
+    }
+    flags.set(name, value);
+    i++;
+  }
+  return { command, positional, flags };
+}
+
+function rootFlag(parsed: Parsed): string | undefined {
+  const value = parsed.flags.get("root");
+  return typeof value === "string" ? value : undefined;
+}
+
+function rootOptions(parsed: Parsed): { root?: string } {
+  const value = rootFlag(parsed);
+  return value === undefined ? {} : { root: value };
+}
+
+function need(parsed: Parsed, index: number, hint: string): string {
+  const value = parsed.positional[index];
+  if (value === undefined) throw new CliError(`缺少参数：${hint}`);
+  return value;
+}
+
+export async function run(argv: readonly string[]): Promise<number> {
+  const cwd = process.cwd();
+  let parsed: Parsed;
+  try {
+    parsed = parse(argv);
+  } catch (error) {
+    process.stderr.write(`${(error as Error).message}\n`);
+    return 1;
+  }
+  setJsonMode(parsed.flags.has("json"));
+
+  if (parsed.flags.has("help") || parsed.command === "help" || parsed.command === "--help") {
+    raw(HELP);
+    return 0;
+  }
+
+  try {
+    switch (parsed.command) {
+      case "next":
+        return await commandNext(cwd, rootOptions(parsed));
+      case "cut":
+        return await commandCut(cwd, rootOptions(parsed));
+      case "done":
+        return await commandDone(cwd, rootOptions(parsed));
+      case "later": {
+        const rawDays = parsed.positional[0];
+        const days = rawDays === undefined ? 1 : Number(rawDays);
+        if (!Number.isFinite(days)) throw new CliError("推后的天数必须是一个数字。");
+        return await commandLater(cwd, days, rootOptions(parsed));
+      }
+      case "init":
+        return await commandInit(cwd);
+      case "queue": {        const limitRaw = parsed.flags.get("limit");
+        const limit = typeof limitRaw === "string" ? Number(limitRaw) : undefined;
+        if (limit !== undefined && (!Number.isFinite(limit) || limit <= 0)) {
+          throw new CliError("--limit 需要一个正整数。");
+        }
+        return await commandQueue(cwd, {
+          ...rootOptions(parsed),
+          ...(limit === undefined ? {} : { limit }),
+        });
+      }
+      case "doctor":
+        return await commandDoctor(cwd, rootOptions(parsed));
+      case "read":
+        return await commandRead(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed));
+      case "point":
+        return await commandPoint(
+          cwd,
+          need(parsed, 0, "笔记路径"),
+          need(parsed, 1, "原文"),
+          rootOptions(parsed),
+        );
+      case "extract":
+        return await commandExtract(cwd, need(parsed, 0, "笔记路径"), {
+          ...(parsed.flags.has("one") ? { one: true } : {}),
+          ...(parsed.flags.has("dry-run") ? { dryRun: true } : {}),
+          ...rootOptions(parsed),
+        });
+      case "priority": {
+        const raw = need(parsed, 1, "0 到 100 的整数");
+        const value = Number(raw);
+        if (!Number.isFinite(value)) throw new CliError("优先级必须是一个数字。");
+        return await commandPriority(cwd, need(parsed, 0, "笔记路径或目录"), value, {
+          ...(parsed.flags.has("yes") ? { yes: true } : {}),
+          ...rootOptions(parsed),
+        });
+      }
+      case "retire":
+        return await commandRetire(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed));
+      default:
+        process.stderr.write(`不认识的命令：${parsed.command}\n\n`);
+        process.stderr.write(HELP);
+        return 1;
+    }
+  } catch (error) {
+    if (error instanceof CliError) {
+      process.stderr.write(`错误：${error.message}\n`);
+      return 1;
+    }
+    process.stderr.write(`意外错误：${(error as Error).message}\n`);
+    return 1;
+  }
+}
+
+export { out };
