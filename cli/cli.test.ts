@@ -15,6 +15,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { dayKey } from "../core/day.ts";
+import type { Event } from "../core/journal.ts";
+import { parseNdjson } from "../core/log.ts";
+import { projectTopics } from "../core/project.ts";
+import { buildQueue } from "../core/queue.ts";
+import { DEFAULT_QUOTA } from "../core/types.ts";
 import { run } from "./run.ts";
 import { setSink } from "./render.ts";
 
@@ -159,6 +164,36 @@ test("extract 重复跑不重复切", async () => {
   const parsed = JSON.parse(text);
   assert.deepEqual(parsed.created, []);
   assert.equal(parsed.skipped, 1);
+});
+
+test("切片继承父条目的优先级，出生后父条目改了也不跟着变", async () => {
+  await invoke("init");
+  await invoke("priority", "sub/某文.md", "10");
+  const first = JSON.parse(
+    (await invoke("extract", "sub/某文.md", "--json")).text
+  );
+  assert.equal(first.created.length, 1);
+  await invoke("priority", "sub/某文.md", "80");
+  const log = await readFile(join(root, ".WenHuo", "readlog.ndjson"), "utf8");
+  const events = parseNdjson<Event>(log, "readlog.ndjson");
+  const states = projectTopics(events).states;
+  const parentId = events.find((event) => event.kind === "priority")?.id;
+  const childId = events.find((event) => event.kind === "extract")?.child;
+  assert.ok(parentId);
+  assert.ok(childId);
+  assert.equal(states.get(parentId)?.priority, 80);
+  assert.equal(states.get(childId)?.priority, 10);
+
+  // 明天它真的按 10 排队：走队列本身，不是只看重放结果。
+  const slicePath = first.created[0] as string;
+  const tomorrow = dayKey(Date.now() + 86_400_000);
+  const queue = buildQueue({
+    notes: [{ path: slicePath, id: childId, body: "" }],
+    states,
+    today: tomorrow,
+    quota: DEFAULT_QUOTA,
+  });
+  assert.equal(queue.entries[0]?.priority, 10);
 });
 
 test("extract --dry-run 不写文件", async () => {
