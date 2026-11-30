@@ -17,3 +17,9 @@ export const COMMANDS = [
   "doctor",
   "init",
 ] as const;
+
+/**
+ * `later --json` 的键。`due` 与 TopicState.due 同名，是推后之后的到期日。
+ * 不另起 dueBefore / postponedTo（硬规则 6）。
+ */
+export const LATER_JSON_FIELDS = ["id", "path", "days", "due"] as const;

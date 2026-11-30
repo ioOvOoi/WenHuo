@@ -20,6 +20,7 @@ import { parseNdjson } from "../core/log.ts";
 import { projectTopics } from "../core/project.ts";
 import { buildQueue } from "../core/queue.ts";
 import { DEFAULT_QUOTA } from "../core/types.ts";
+import { LATER_JSON_FIELDS } from "./contract.ts";
 import { run } from "./run.ts";
 import { setSink } from "./render.ts";
 
@@ -394,6 +395,14 @@ test("next 读队列第一条，不用打路径", async () => {
   assert.equal(second.path, "sub/随笔.md");
 });
 
+test("next 的轮次标题走 stdout", async () => {
+  await invoke("init");
+  const { code, text, err } = await invokeCaptured("next");
+  assert.equal(code, 0);
+  assert.match(text, /第 1 轮/);
+  assert.equal(err.includes("第 1 轮"), false);
+});
+
 test("next 在没有可读的时报错", async () => {
   await invoke("init");
   await invoke("next");
@@ -422,14 +431,15 @@ test("later 默认推一天，也可指定天数", async () => {
   await invoke("init");
   const first = JSON.parse((await invoke("next", "--json")).text);
   const one = JSON.parse((await invoke("later", "--json")).text);
+  assert.deepEqual(Object.keys(one).sort(), [...LATER_JSON_FIELDS].sort());
   assert.equal(one.days, 1);
-  assert.equal(one.dueBefore, first.due);
-  assert.equal(one.postponedTo, shift(first.due, 1));
+  assert.equal(one.due, shift(first.due, 1));
+  assert.equal("dueBefore" in one, false);
+  assert.equal("postponedTo" in one, false);
 
   const three = JSON.parse((await invoke("later", "3", "--json")).text);
   assert.equal(three.days, 3);
-  assert.equal(three.dueBefore, one.postponedTo);
-  assert.equal(three.postponedTo, shift(one.postponedTo, 3));
+  assert.equal(three.due, shift(one.due, 3));
 });
 
 test("还没读就 cut 会报错", async () => {
