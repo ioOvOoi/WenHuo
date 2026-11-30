@@ -136,6 +136,51 @@ test("read 写一行 id，保 CRLF，并把正文打出来", async () => {
   assert.equal(withoutId, CRLF_NOTE);
 });
 
+test("point 在正文末尾写一行注释，再跑一次仍只有一行，并保 CRLF", async () => {
+  await invoke("init");
+  await invoke("read", "sub/某文.md");
+  const first = await invoke("point", "sub/某文.md");
+  assert.equal(first.code, 0);
+  const after = await readFile(join(root, "sub", "某文.md"), "utf8");
+  assert.equal(after.endsWith("<!-- wh-point -->\r\n"), true);
+  assert.equal(after.split("<!-- wh-point -->").length - 1, 1);
+  assert.equal(after.replace(/\r\n/g, "").includes("\n"), false);
+
+  const second = await invoke("point", "sub/某文.md");
+  assert.equal(second.code, 0);
+  const again = await readFile(join(root, "sub", "某文.md"), "utf8");
+  assert.equal(again, after);
+});
+
+test("point 多给一个参数就报错，不写文件", async () => {
+  await invoke("init");
+  const before = await readFile(join(root, "sub", "某文.md"), "utf8");
+  const { code, err } = await invokeCaptured("point", "sub/某文.md", "旧锚点");
+  assert.equal(code, 1);
+  assert.match(err, /只收笔记路径/);
+  const after = await readFile(join(root, "sub", "某文.md"), "utf8");
+  assert.equal(after, before);
+});
+
+test("有阅读点时，read 从那一行之后开始打", async () => {
+  await invoke("init");
+  const file = join(root, "sub", "某文.md");
+  await writeFile(
+    file,
+    CRLF_NOTE.replace(
+      "\r\n\r\n第二段。",
+      "\r\n\r\n<!-- wh-point -->\r\n\r\n第二段。"
+    ),
+    "utf8"
+  );
+
+  const { code, text } = await invoke("read", "sub/某文.md");
+  assert.equal(code, 0);
+  assert.match(text, /第二段。/);
+  assert.equal(text.includes("第一段。"), false);
+  assert.equal(text.includes("wh-point"), false);
+});
+
 test("读过的今天不再进队列", async () => {
   await invoke("init");
   await invoke("read", "sub/某文.md");

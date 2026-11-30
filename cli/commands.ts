@@ -6,7 +6,13 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { addDays, dayKey } from "../core/day.ts";
-import { normalizeQuoted, parseHighlights } from "../core/markers.ts";
+import {
+  findReadPoint,
+  MarkerError,
+  normalizeQuoted,
+  parseHighlights,
+  writeReadPoint,
+} from "../core/markers.ts";
 import { idLine, writeId } from "../core/frontmatter.ts";
 import type { Event } from "../core/journal.ts";
 import { buildQueue, type QueueEntry } from "../core/queue.ts";
@@ -291,11 +297,17 @@ async function readOnce(
   out(
     `# ${note.path}　第 ${next.reps} 轮，下次 ${next.due}（${next.intervalDays} 天后）`
   );
-  const shown = renderBody(note.body, {
+  const shown = renderBody(bodyFromReadPoint(note.body), {
     width: terminalWidth(),
     color: useColor(process.stdout),
   });
   if (shown !== "") raw(`${shown}\n`);
+}
+
+/** 从阅读点那一行之后开始打。没有阅读点就从头打（ADR 0042）。 */
+function bodyFromReadPoint(body: string): string {
+  const mark = findReadPoint(body);
+  return mark === null ? body : body.slice(mark.end);
 }
 
 /** 今天的队列与新鲜切片，供 next 与 queue 共用。 */
@@ -412,16 +424,24 @@ export async function commandLater(
 export async function commandPoint(
   cwd: string,
   target: string,
-  anchor: string,
   flags: { root?: string } = {}
 ): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const note = findNote(library, target);
   const id = await ensureId(root, library, note);
-  await appendEvent(root, { kind: "point", at: Date.now(), id, anchor });
-  if (isJson()) emitJson({ id, read: anchor });
-  else out(`阅读点已记：${anchor}`);
+  const absolute = join(root, note.path);
+  const before = await readFile(absolute, "utf8");
+  let after: string;
+  try {
+    after = writeReadPoint(before);
+  } catch (error) {
+    if (error instanceof MarkerError) throw new CliError(error.message);
+    throw error;
+  }
+  if (after !== before) await writeFile(absolute, after, "utf8");
+  if (isJson()) emitJson({ id, path: note.path });
+  else out(`阅读点已记：${note.path}`);
   return 0;
 }
 
