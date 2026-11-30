@@ -34,7 +34,9 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
 | `dev` | 日常集成分支 | 所有小步分支合进来 |
 | `<type>/<slug>` | 一小步 | 从 `dev` 切，做完合回 `dev` 后删除 |
 
-`<type>` 只能是 `feat` `fix` `docs` `refactor` `test` `chore`。`<slug>` 用小写英文与连字符，两到四个词：`feat/cli-daily-verbs`、`fix/postpone-due-base`。
+`<type>` 只能是 `feat` `fix` `docs` `refactor` `test` `chore` `ci` `build` `perf` `style` `revert`。`<slug>` 用小写英文与连字符，两到四个词：`feat/cli-daily-verbs`、`fix/postpone-due-base`。
+
+已知偏差：提交 `101e4c3` 用了 `ci(repo):`，当时这份清单只有六种，已发生不改历史。
 
 ### 一小步是什么
 
