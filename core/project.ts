@@ -6,7 +6,12 @@
 
 import { addDays, dayKey } from "./day.ts";
 import type { Event, ReadEvent } from "./journal.ts";
-import { DEFAULT_A_FACTOR, initialState, type NoteId, type TopicState } from "./types.ts";
+import {
+  DEFAULT_A_FACTOR,
+  initialState,
+  type NoteId,
+  type TopicState,
+} from "./types.ts";
 
 export interface Projection {
   /** id → 当前状态。只含有过事件的 id。 */
@@ -24,8 +29,12 @@ function put(states: Map<NoteId, TopicState>, id: NoteId): TopicState {
 }
 
 /** 一轮阅读之后的间隔：上次间隔乘 A-Factor，至少 1 天。 */
-export function nextInterval(intervalBefore: number | null, aFactor: number): number {
-  const base = intervalBefore === null || intervalBefore < 1 ? 1 : intervalBefore;
+export function nextInterval(
+  intervalBefore: number | null,
+  aFactor: number
+): number {
+  const base =
+    intervalBefore === null || intervalBefore < 1 ? 1 : intervalBefore;
   const raw = base * aFactor;
   if (!Number.isFinite(raw)) return 1;
   return Math.max(1, Math.round(raw));
@@ -34,7 +43,7 @@ export function nextInterval(intervalBefore: number | null, aFactor: number): nu
 /** 重放全部事件。顺序即数组顺序；调用方负责按时间排好。 */
 export function projectTopics(
   events: readonly Event[],
-  aFactor: number = DEFAULT_A_FACTOR,
+  aFactor: number = DEFAULT_A_FACTOR
 ): Projection {
   const states = new Map<NoteId, TopicState>();
   const born = new Map<NoteId, string>();
@@ -57,7 +66,11 @@ export function projectTopics(
         const parent = put(states, event.parent);
         states.set(event.parent, parent);
         const child = put(states, event.child);
-        states.set(event.child, { ...child, parent: event.parent });
+        states.set(event.child, {
+          ...child,
+          parent: event.parent,
+          priority: parent.priority,
+        });
         born.set(event.child, dayKey(event.at));
         break;
       }
@@ -98,7 +111,10 @@ export function projectTopics(
 }
 
 /** 某个 id 最近一轮阅读事件的日期，没有返回 null。 */
-export function lastReadDay(events: readonly Event[], id: NoteId): string | null {
+export function lastReadDay(
+  events: readonly Event[],
+  id: NoteId
+): string | null {
   let day: string | null = null;
   for (const event of events) {
     if (event.kind !== "read") continue;

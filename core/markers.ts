@@ -83,7 +83,8 @@ export function parseHighlights(text: string): HighlightMark[] {
   for (let m = HIGHLIGHT.exec(text); m !== null; m = HIGHLIGHT.exec(text)) {
     const body = m[1];
     if (body === undefined) continue;
-    if (fences.some(([start, end]) => m.index >= start && m.index < end)) continue;
+    if (fences.some(([start, end]) => m.index >= start && m.index < end))
+      continue;
     marks.push({ text: body, start: m.index, end: m.index + m[0].length });
   }
   return marks;
@@ -115,10 +116,26 @@ function fencedRanges(text: string): Array<readonly [number, number]> {
  * 把切片正文变成「填空后」的样子：遮住某一张卡，其余卡片露出答案。
  * 用于终端复习。
  */
-export function renderCloze(text: string, target: string, hole = "[…]"): string {
-  return text.replace(/\{\{(c\d+)::([\s\S]*?)\}\}/g, (_all, marker: string, body: string) =>
-    marker === target ? hole : body,
+export function renderCloze(
+  text: string,
+  target: string,
+  hole = "[…]"
+): string {
+  return text.replace(
+    /\{\{(c\d+)::([\s\S]*?)\}\}/g,
+    (_all, marker: string, body: string) => (marker === target ? hole : body)
   );
+}
+
+/**
+ * 高亮正文写成切片引用块时的样子。
+ * 写入与判重都用这一份，避免多行高亮对不上。
+ */
+export function normalizeQuoted(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => `> ${line}`)
+    .join("\n");
 }
 
 /** 把标记去掉，只留文字。用于计算指纹与终端宽度。 */
