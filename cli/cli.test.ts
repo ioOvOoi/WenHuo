@@ -166,6 +166,50 @@ test("extract 重复跑不重复切", async () => {
   assert.equal(parsed.skipped, 1);
 });
 
+test("跨三行的高亮再跑一次不重复切", async () => {
+  await writeFile(
+    join(root, "sub", "某文.md"),
+    "# 某文\n\n==第一行\n第二行\n第三行==\n",
+    "utf8"
+  );
+  await invoke("init");
+  const first = JSON.parse(
+    (await invoke("extract", "sub/某文.md", "--json")).text
+  );
+  assert.equal(first.created.length, 1);
+  const slice = await readFile(join(root, first.created[0]), "utf8");
+  assert.match(slice, /> 第一行\n> 第二行\n> 第三行/);
+  const second = JSON.parse(
+    (await invoke("extract", "sub/某文.md", "--json")).text
+  );
+  assert.deepEqual(second.created, []);
+  assert.equal(second.skipped, 1);
+
+  const human = await invoke("extract", "sub/某文.md");
+  assert.match(human.text, /都切过了/);
+});
+
+test("带缩进的多行高亮两轮判重认得出来", async () => {
+  await writeFile(
+    join(root, "sub", "某文.md"),
+    "# 某文\n\n==第一行\n  缩进第二行==\n",
+    "utf8"
+  );
+  await invoke("init");
+  const first = JSON.parse(
+    (await invoke("extract", "sub/某文.md", "--json")).text
+  );
+  assert.equal(first.created.length, 1);
+  assert.equal(first.skipped, 0);
+  const slice = await readFile(join(root, first.created[0]), "utf8");
+  assert.match(slice, /> 第一行\n>   缩进第二行/);
+  const second = JSON.parse(
+    (await invoke("extract", "sub/某文.md", "--json")).text
+  );
+  assert.deepEqual(second.created, []);
+  assert.equal(second.skipped, 1);
+});
+
 test("切片继承父条目的优先级，出生后父条目改了也不跟着变", async () => {
   await invoke("init");
   await invoke("priority", "sub/某文.md", "10");

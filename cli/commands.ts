@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { addDays, dayKey } from "../core/day.ts";
-import { parseHighlights } from "../core/markers.ts";
+import { normalizeQuoted, parseHighlights } from "../core/markers.ts";
 import { idLine, writeId } from "../core/frontmatter.ts";
 import type { Event } from "../core/journal.ts";
 import { buildQueue, type QueueEntry } from "../core/queue.ts";
@@ -570,9 +570,10 @@ export async function commandExtract(
     );
     if (childNote) existing.add(childNote.body);
   }
-  const pending = highlights.filter(
-    (mark) => ![...existing].some((body) => body.includes(mark.text))
-  );
+  const pending = highlights.filter((mark) => {
+    const quoted = normalizeQuoted(mark.text);
+    return ![...existing].some((body) => body.includes(quoted));
+  });
   const chosen = flags.one ? pending.slice(0, 1) : pending;
 
   if (chosen.length === 0) {
@@ -591,10 +592,7 @@ export async function commandExtract(
     const id = newId(taken);
     taken.add(id);
     const relative = join(relativeFolder, `切片-${id}.md`).replace(/\\/g, "/");
-    const quoted = mark.text
-      .split(/\r?\n/)
-      .map((line) => `> ${line}`)
-      .join("\n");
+    const quoted = normalizeQuoted(mark.text);
     const text = `---\n${idLine(id)}\n---\n\n${quoted}\n\n来源：[[${stem}]]\n`;
     created.push(relative);
     if (flags.dryRun) continue;
