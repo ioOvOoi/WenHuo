@@ -47,7 +47,7 @@ export interface PriorityEvent {
   readonly value: number;
 }
 
-/** 推迟到以后。不记欠账，只改到期日（ADR 0032）。 */
+/** 推迟到以后。不记欠账，只改到期日（ADR 0033）。 */
 export interface PostponeEvent {
   readonly kind: "postpone";
   readonly at: number;
@@ -86,7 +86,7 @@ export function fileFor(event: Event): typeof REVLOG | typeof READLOG {
   return event.kind === "grade" ? REVLOG : READLOG;
 }
 
-/** 按日志文件分组，便于一次写完。 */
+/** 按流水文件分组，便于一次写完。 */
 export function groupByFile(events: readonly Event[]): Map<string, Event[]> {
   const out = new Map<string, Event[]>();
   for (const event of events) {

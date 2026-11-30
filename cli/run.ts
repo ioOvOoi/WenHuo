@@ -197,5 +197,3 @@ export async function run(argv: readonly string[]): Promise<number> {
     return 1;
   }
 }
-
-export { out };
