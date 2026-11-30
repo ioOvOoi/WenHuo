@@ -1,6 +1,6 @@
 # 人能看懂的状态写进 frontmatter，流水仍是正本
 
-- Status: accepted
+- Status: partially superseded by ADR 0042（阅读点改为一行 HTML 注释，不再进 frontmatter）
 - Supersedes: ADR 0030（文件里只写一行 id）
 - Partially contradicted by: ADR 0020 的结论（流水记事件、frontmatter 记现状）——0030 把它整个推翻，这一份只推翻一半
 
@@ -9,13 +9,12 @@
 1. **认领时**在 frontmatter 写 `wh: "<id>"`，与 0030 相同。
 2. **每次状态变化后**，把几个字段写回去。
 
-写的字段只有四个：
+写的字段只有三个（阅读点已改走正文注释，见 ADR 0042）：
 
 ```yaml
 wh: "3f2a9c81"
 wh-due: 2026-12-03
 wh-priority: 40
-wh-point: "这里读到某一句原文"
 ```
 
 ## 理由
@@ -29,7 +28,7 @@ wh-point: "这里读到某一句原文"
 这是这份 ADR 唯一真正困难的地方，必须写死：
 
 - **流水是正本，frontmatter 是投影。** 启动时用流水重算状态，重算结果与 frontmatter 不同时，以流水为准，把 frontmatter 覆盖回去，并在 stderr 打一行说明改了哪个字段。
-- **正文永远是人说了算。** 文火不碰正文一个字。
+- **正文基本是人说了算。** 唯一的例外是阅读点那一行 HTML 注释（ADR 0042），内容固定、不含用户数据。除此之外文火不碰正文一个字节。
 - **`wh:` 之外缺字段是可恢复状态，不是错误。** 手删 `wh-due` 的行为合法：下次运行从流水重算并写回。手改 `wh-due` 成别的值，也会被流水覆盖——这是一次有提示的覆盖，不是静默覆盖。
 - **流水与 frontmatter 都缺**：全新笔记，走认领。
 - **只写这四个字段，不写 `stability`、`difficulty`、`reps`。** 那三个是算法的私有状态，人看了也无法判断，写出来只增加冲突面。
