@@ -4,7 +4,14 @@
  * 两类加一条总量：文章与切片。撞到分项上限跳过这一类，撞到总量全部顺延。
  */
 
-import { kindOf, type Note, type NoteId, type Quota, type TopicState } from "./types.ts";
+import {
+  DEFAULT_PRIORITY,
+  kindOf,
+  type Note,
+  type NoteId,
+  type Quota,
+  type TopicState,
+} from "./types.ts";
 
 export type QueueCategory = "article" | "slice";
 
@@ -26,7 +33,7 @@ export interface QueueInput {
   readonly quota: Quota;
   /** 今天已经读过一轮的 id，不再出现。 */
   readonly readToday?: ReadonlySet<NoteId>;
-  /** 今天才切出来的切片，次日才入队（ADR 0032）。 */
+  /** 今天才切出来的切片，次日才入队（ADR 0034）。 */
   readonly fresh?: ReadonlySet<NoteId>;
 }
 
@@ -42,7 +49,7 @@ export function isEligible(
   state: TopicState | undefined,
   today: string,
   readToday?: ReadonlySet<NoteId>,
-  fresh?: ReadonlySet<NoteId>,
+  fresh?: ReadonlySet<NoteId>
 ): boolean {
   if (state?.retired) return false;
   if (id !== null && readToday?.has(id)) return false;
@@ -63,12 +70,13 @@ export function buildQueue(input: QueueInput): QueueResult {
   const candidates: QueueEntry[] = [];
   for (const note of input.notes) {
     const state = note.id === null ? undefined : input.states.get(note.id);
-    if (!isEligible(note.id, state, input.today, input.readToday, input.fresh)) continue;
+    if (!isEligible(note.id, state, input.today, input.readToday, input.fresh))
+      continue;
     candidates.push({
       id: note.id,
       path: note.path,
       category: state ? kindOf(state) : "article",
-      priority: state?.priority ?? 50,
+      priority: state?.priority ?? DEFAULT_PRIORITY,
       due: state?.due ?? null,
     });
   }

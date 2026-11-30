@@ -1,5 +1,5 @@
 /**
- * 终端里的正文呈现（ADR 0032）。零依赖，不做全屏 TUI。
+ * 终端里的正文呈现（ADR 0035，已被 ADR 0041 取代）。零依赖，不做全屏 TUI。
  *
  * 只做三件事：`==高亮==` 转反显、连续空行折成一空行、按终端宽度折行。
  * 代码围栏里的内容原样保留：不折行、不转反显。
@@ -19,7 +19,8 @@ export interface FormatOptions {
 
 /** 环境是否允许 ANSI：有 TTY、没设 NO_COLOR、没被 TERM=dumb 关掉。 */
 export function useColor(stream: { isTTY?: boolean }): boolean {
-  if (process.env.NO_COLOR !== undefined && process.env.NO_COLOR !== "") return false;
+  if (process.env.NO_COLOR !== undefined && process.env.NO_COLOR !== "")
+    return false;
   if (process.env.TERM === "dumb") return false;
   return stream.isTTY === true;
 }
@@ -29,11 +30,10 @@ function reverse(text: string): string {
 }
 
 /** 把一行里的 `==…==` 换成反显。围栏内不调用这个。 */
-function paint(line: string, color: boolean): { text: string; plain: string } {
+function paint(line: string, color: boolean): string {
   const plain = line.replace(HIGHLIGHT, (_all, inner: string) => inner);
-  if (!color) return { text: plain, plain };
-  const text = line.replace(HIGHLIGHT, (_all, inner: string) => reverse(inner));
-  return { text, plain };
+  if (!color) return plain;
+  return line.replace(HIGHLIGHT, (_all, inner: string) => reverse(inner));
 }
 
 /**
@@ -55,7 +55,8 @@ function wrap(line: string, width: number): string[] {
       if (end !== -1) {
         const code = line.slice(i, end + 1);
         current += code;
-        ansiOpen = code === "\u001B[7m" ? true : code === "\u001B[0m" ? false : ansiOpen;
+        ansiOpen =
+          code === "\u001B[7m" ? true : code === "\u001B[0m" ? false : ansiOpen;
         i = end;
         continue;
       }
@@ -111,8 +112,7 @@ export function renderBody(text: string, options: FormatOptions): string {
     }
 
     blank = 0;
-    const { text: painted } = paint(trimmed, options.color);
-    result.push(...wrap(painted, options.width));
+    result.push(...wrap(paint(trimmed, options.color), options.width));
   }
 
   while (result.length > 0 && result[result.length - 1] === "") result.pop();
@@ -122,5 +122,7 @@ export function renderBody(text: string, options: FormatOptions): string {
 /** 当前终端宽度。非 TTY 时给 80。 */
 export function terminalWidth(): number {
   const width = process.stdout.columns;
-  return Number.isFinite(width) && (width as number) > 0 ? (width as number) : 80;
+  return Number.isFinite(width) && (width as number) > 0
+    ? (width as number)
+    : 80;
 }
