@@ -4,7 +4,13 @@
 
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseNdjson, stringifyEntry } from "../core/log.ts";
+import { isDay } from "../core/day.ts";
+import {
+  parseNdjson,
+  parseNdjsonLenient,
+  stringifyEntry,
+  type BadNdjsonLine,
+} from "../core/log.ts";
 import { fileFor, READLOG, REVLOG, type Event } from "../core/journal.ts";
 import { projectTopics, type Projection } from "../core/project.ts";
 import { findLibraryRoot, LIBRARY_DIR, scanLibrary } from "../core/scan.ts";
@@ -32,7 +38,9 @@ export function journalPath(root: string, file: string): string {
 }
 
 /** 建 .WenHuo 与两个空流水。已存在时不动。 */
-export async function initLibrary(root: string): Promise<{ created: string[] }> {
+export async function initLibrary(
+  root: string
+): Promise<{ created: string[] }> {
   const created: string[] = [];
   await mkdir(libraryDir(root), { recursive: true });
   for (const file of [READLOG, REVLOG]) {
@@ -54,7 +62,74 @@ export interface LoadedJournal {
   readonly problems: string[];
 }
 
-/** 读两个流水，按时间合并。坏行记进 problems，不中断。 */
+function warn(message: string): void {
+  process.stderr.write(`警告：${message}\n`);
+}
+
+function badLineMessage(file: string, bad: BadNdjsonLine): string {
+  const where = `${file}:${bad.line}`;
+  if (bad.trailing) return `${where} 最后一行不完整，已截断到上一个完整记录`;
+  if (bad.followed) return `${where} 不是合法 JSON，之后的记录仍被读取`;
+  return `${where} 不是合法 JSON`;
+}
+
+/** 坏行原文追加进 `<文件>.bad`。同一行已经在里面就不再追加，避免每次读都复制一遍。 */
+async function quarantine(
+  root: string,
+  file: string,
+  bad: readonly BadNdjsonLine[]
+): Promise<void> {
+  const path = `${journalPath(root, file)}.bad`;
+  let existing = "";
+  try {
+    existing = await readFile(path, "utf8");
+  } catch {
+    existing = "";
+  }
+  const known = new Set(existing.split(/\r?\n/));
+  const fresh = bad.filter((item) => !known.has(item.text));
+  if (fresh.length === 0) return;
+  const stamped = fresh
+    .map(
+      (item) =>
+        `# ${new Date().toISOString()} ${file}:${item.line}\n${item.text}\n`
+    )
+    .join("");
+  await appendFile(path, stamped, "utf8");
+}
+
+/**
+ * 单个流水文件内时间必须递增。相等允许（同一毫秒）。
+ * 不排序：排序会把倒退盖掉。
+ */
+function assertFileOrdered(file: string, events: readonly Event[]): void {
+  let previousAt: number | null = null;
+  for (const event of events) {
+    if (event === null || typeof event !== "object") {
+      throw new CliError(`${file} 有一条记录不是事件`);
+    }
+    const at = (event as { at?: unknown }).at;
+    if (typeof at !== "number" || !Number.isFinite(at)) {
+      const kind = (event as { kind?: unknown }).kind;
+      throw new CliError(`${file} 事件缺少时间：${String(kind)}`);
+    }
+    if (previousAt !== null && at < previousAt) {
+      throw new CliError(`${file} 事件时间倒退：${previousAt} → ${at}`);
+    }
+    previousAt = at;
+  }
+}
+
+function illegalDay(event: Event): string | null {
+  if (event.kind !== "read") return null;
+  if (typeof event.day === "string" && isDay(event.day)) return null;
+  return typeof event.day === "string" ? event.day : String(event.day);
+}
+
+/**
+ * 读两个流水。坏行进 `.bad` 并警告，不丢已有记录。
+ * 时间倒退抛 CliError。合并两个已经递增的文件时才按时间排序。
+ */
 export async function loadJournal(root: string): Promise<LoadedJournal> {
   const events: Event[] = [];
   const problems: string[] = [];
@@ -66,10 +141,25 @@ export async function loadJournal(root: string): Promise<LoadedJournal> {
       continue;
     }
     if (text.trim() === "") continue;
-    try {
-      events.push(...parseNdjson<Event>(text, file));
-    } catch (error) {
-      problems.push((error as Error).message);
+    const parsed = parseNdjsonLenient<Event>(text);
+    if (parsed.bad.length > 0) {
+      await quarantine(root, file, parsed.bad);
+      for (const bad of parsed.bad) {
+        const message = badLineMessage(file, bad);
+        problems.push(message);
+        warn(message);
+      }
+    }
+    assertFileOrdered(file, parsed.records);
+    for (const event of parsed.records) {
+      const day = illegalDay(event);
+      if (day !== null && event.kind === "read") {
+        const message = `${file} 非法日期：笔记 ${event.id} 的 day 是 ${JSON.stringify(day)}`;
+        problems.push(message);
+        warn(message);
+        continue;
+      }
+      events.push(event);
     }
   }
   events.sort((a, b) => a.at - b.at);
@@ -77,9 +167,11 @@ export async function loadJournal(root: string): Promise<LoadedJournal> {
 }
 
 export async function appendEvent(root: string, event: Event): Promise<void> {
-  const path = journalPath(root, fileFor(event));
-  // stringifyEntry 自身以换行结尾，这里不要再补。
-  await appendFile(path, stringifyEntry(event), "utf8");
+  const file = fileFor(event);
+  const line = stringifyEntry(event);
+  // 写出去的一行必须能被严格解析读回。宽松解析只用于读已有流水。
+  parseNdjson<Event>(line, file);
+  await appendFile(journalPath(root, file), line, "utf8");
 }
 
 export interface LoadedLibrary {
@@ -99,7 +191,10 @@ export async function loadLibrary(root: string): Promise<LoadedLibrary> {
   return {
     root,
     notes,
-    problems: [...scanProblems.map((p) => `${p.path}: ${p.message}`), ...journal.problems],
+    problems: [
+      ...scanProblems.map((p) => `${p.path}: ${p.message}`),
+      ...journal.problems,
+    ],
     projection: projectTopics(journal.events),
     events: journal.events,
   };
