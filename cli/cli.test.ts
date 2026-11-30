@@ -367,6 +367,12 @@ test("不认识命令时退出码非零", async () => {
   assert.equal(code, 1);
 });
 
+test("命令名撞上对象原型时仍当不认识", async () => {
+  const { code, err } = await invokeCaptured("toString");
+  assert.equal(code, 1);
+  assert.match(err, /不认识的命令：toString/);
+});
+
 test("wh 不带参数就是看队列", async () => {
   await invoke("init");
   const bare = await invoke();

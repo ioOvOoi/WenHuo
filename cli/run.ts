@@ -102,6 +102,61 @@ function need(parsed: Parsed, index: number, hint: string): string {
   return value;
 }
 
+type CommandHandler = (cwd: string, parsed: Parsed) => Promise<number>;
+
+/** 分发表。键集合必须等于 cli/contract.ts 的 COMMANDS（ADR 0039）。 */
+export const DISPATCH: Record<string, CommandHandler> = {
+  next: (cwd, parsed) => commandNext(cwd, rootOptions(parsed)),
+  cut: (cwd, parsed) => commandCut(cwd, rootOptions(parsed)),
+  done: (cwd, parsed) => commandDone(cwd, rootOptions(parsed)),
+  later: (cwd, parsed) => {
+    const rawDays = parsed.positional[0];
+    const days = rawDays === undefined ? 1 : Number(rawDays);
+    if (!Number.isFinite(days))
+      throw new CliError("推后的天数必须是一个数字。");
+    return commandLater(cwd, days, rootOptions(parsed));
+  },
+  init: (cwd, parsed) => commandInit(cwd, rootOptions(parsed)),
+  queue: (cwd, parsed) => {
+    const limitRaw = parsed.flags.get("limit");
+    const limit = typeof limitRaw === "string" ? Number(limitRaw) : undefined;
+    if (limit !== undefined && (!Number.isFinite(limit) || limit <= 0)) {
+      throw new CliError("--limit 需要一个正整数。");
+    }
+    return commandQueue(cwd, {
+      ...rootOptions(parsed),
+      ...(limit === undefined ? {} : { limit }),
+    });
+  },
+  doctor: (cwd, parsed) => commandDoctor(cwd, rootOptions(parsed)),
+  read: (cwd, parsed) =>
+    commandRead(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed)),
+  point: (cwd, parsed) =>
+    commandPoint(
+      cwd,
+      need(parsed, 0, "笔记路径"),
+      need(parsed, 1, "原文"),
+      rootOptions(parsed)
+    ),
+  extract: (cwd, parsed) =>
+    commandExtract(cwd, need(parsed, 0, "笔记路径"), {
+      ...(parsed.flags.has("one") ? { one: true } : {}),
+      ...(parsed.flags.has("dry-run") ? { dryRun: true } : {}),
+      ...rootOptions(parsed),
+    }),
+  priority: (cwd, parsed) => {
+    const raw = need(parsed, 1, "0 到 100 的整数");
+    const value = Number(raw);
+    if (!Number.isFinite(value)) throw new CliError("优先级必须是一个数字。");
+    return commandPriority(cwd, need(parsed, 0, "笔记路径或目录"), value, {
+      ...(parsed.flags.has("yes") ? { yes: true } : {}),
+      ...rootOptions(parsed),
+    });
+  },
+  retire: (cwd, parsed) =>
+    commandRetire(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed)),
+};
+
 export async function run(argv: readonly string[]): Promise<number> {
   const cwd = process.cwd();
   let parsed: Parsed;
@@ -123,81 +178,16 @@ export async function run(argv: readonly string[]): Promise<number> {
   }
 
   try {
-    switch (parsed.command) {
-      case "next":
-        return await commandNext(cwd, rootOptions(parsed));
-      case "cut":
-        return await commandCut(cwd, rootOptions(parsed));
-      case "done":
-        return await commandDone(cwd, rootOptions(parsed));
-      case "later": {
-        const rawDays = parsed.positional[0];
-        const days = rawDays === undefined ? 1 : Number(rawDays);
-        if (!Number.isFinite(days))
-          throw new CliError("推后的天数必须是一个数字。");
-        return await commandLater(cwd, days, rootOptions(parsed));
-      }
-      case "init":
-        return await commandInit(cwd, rootOptions(parsed));
-      case "queue": {
-        const limitRaw = parsed.flags.get("limit");
-        const limit =
-          typeof limitRaw === "string" ? Number(limitRaw) : undefined;
-        if (limit !== undefined && (!Number.isFinite(limit) || limit <= 0)) {
-          throw new CliError("--limit 需要一个正整数。");
-        }
-        return await commandQueue(cwd, {
-          ...rootOptions(parsed),
-          ...(limit === undefined ? {} : { limit }),
-        });
-      }
-      case "doctor":
-        return await commandDoctor(cwd, rootOptions(parsed));
-      case "read":
-        return await commandRead(
-          cwd,
-          need(parsed, 0, "笔记路径"),
-          rootOptions(parsed)
-        );
-      case "point":
-        return await commandPoint(
-          cwd,
-          need(parsed, 0, "笔记路径"),
-          need(parsed, 1, "原文"),
-          rootOptions(parsed)
-        );
-      case "extract":
-        return await commandExtract(cwd, need(parsed, 0, "笔记路径"), {
-          ...(parsed.flags.has("one") ? { one: true } : {}),
-          ...(parsed.flags.has("dry-run") ? { dryRun: true } : {}),
-          ...rootOptions(parsed),
-        });
-      case "priority": {
-        const raw = need(parsed, 1, "0 到 100 的整数");
-        const value = Number(raw);
-        if (!Number.isFinite(value))
-          throw new CliError("优先级必须是一个数字。");
-        return await commandPriority(
-          cwd,
-          need(parsed, 0, "笔记路径或目录"),
-          value,
-          {
-            ...(parsed.flags.has("yes") ? { yes: true } : {}),
-            ...rootOptions(parsed),
-          }
-        );
-      }
-      case "retire":
-        return await commandRetire(
-          cwd,
-          need(parsed, 0, "笔记路径"),
-          rootOptions(parsed)
-        );
-      default:
-        process.stderr.write(`不认识的命令：${parsed.command}\n\n`);
-        process.stderr.write(HELP);
-        return 1;
+    // 普通对象的查找会命中 toString 这类原型方法，必须只认自己的键。
+    const handler = Object.hasOwn(DISPATCH, parsed.command)
+      ? DISPATCH[parsed.command]
+      : undefined;
+    if (handler === undefined) {
+      process.stderr.write(`不认识的命令：${parsed.command}\n\n`);
+      process.stderr.write(HELP);
+      return 1;
     }
+    return await handler(cwd, parsed);
   } catch (error) {
     if (error instanceof CliError) {
       process.stderr.write(`错误：${error.message}\n`);
