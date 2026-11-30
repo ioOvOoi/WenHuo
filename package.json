@@ -13,10 +13,17 @@
   },
   "scripts": {
     "test": "node --test",
-    "check": "tsc --noEmit && node --test"
+    "typecheck": "tsc --noEmit",
+    "lint:boundaries": "depcruise packages",
+    "check": "tsc --noEmit && npm run lint:boundaries && node --test",
+    "prepare": "husky"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "dependency-cruiser": "^18.9.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.3",
+    "prettier": "^3.10.1",
     "typescript": "^6.0.3"
   },
   "dependencies": {
