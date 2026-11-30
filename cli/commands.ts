@@ -80,13 +80,17 @@ async function ensureId(
   return id;
 }
 
-export async function commandInit(cwd: string): Promise<number> {
-  const { created } = await initLibrary(cwd);
+export async function commandInit(
+  cwd: string,
+  flags: { root?: string } = {}
+): Promise<number> {
+  const root = flags.root ? flags.root : cwd;
+  const { created } = await initLibrary(root);
   if (isJson()) {
-    emitJson({ root: cwd, created });
+    emitJson({ root, created });
     return 0;
   }
-  out(`文火库已就绪：${cwd}`);
+  out(`文火库已就绪：${root}`);
   if (created.length > 0) out(`新建：${created.join("、")}`);
   return 0;
 }
@@ -284,8 +288,8 @@ async function readOnce(
     });
     return;
   }
-  process.stderr.write(
-    `# ${note.path}　第 ${next.reps} 轮，下次 ${next.due}（${next.intervalDays} 天后）\n`
+  out(
+    `# ${note.path}　第 ${next.reps} 轮，下次 ${next.due}（${next.intervalDays} 天后）`
   );
   const shown = renderBody(note.body, {
     width: terminalWidth(),
@@ -394,14 +398,13 @@ export async function commandLater(
     days: rounded,
   });
   const state = library.projection.states.get(id) ?? initialState(id);
-  const dueBefore = state.due;
-  const postponedTo = dueBefore === null ? null : addDays(dueBefore, rounded);
+  const due = state.due === null ? null : addDays(state.due, rounded);
   if (isJson()) {
-    emitJson({ id, path: note.path, days: rounded, dueBefore, postponedTo });
+    emitJson({ id, path: note.path, days: rounded, due });
     return 0;
   }
   out(
-    `已推后 ${rounded} 天：${note.path}${postponedTo === null ? "" : `　下次 ${postponedTo}`}`
+    `已推后 ${rounded} 天：${note.path}${due === null ? "" : `　下次 ${due}`}`
   );
   return 0;
 }

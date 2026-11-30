@@ -20,6 +20,7 @@ import { parseNdjson } from "../core/log.ts";
 import { projectTopics } from "../core/project.ts";
 import { buildQueue } from "../core/queue.ts";
 import { DEFAULT_QUOTA } from "../core/types.ts";
+import { LATER_JSON_FIELDS } from "./contract.ts";
 import { run } from "./run.ts";
 import { setSink } from "./render.ts";
 
@@ -86,6 +87,19 @@ test("init 建两个空流水", async () => {
   assert.equal(code, 0);
   const files = await readdir(join(root, ".WenHuo"));
   assert.deepEqual(files.sort(), ["readlog.ndjson", "revlog.ndjson"]);
+});
+
+test("init --root 建到指定目录，当前目录不出现 .WenHuo", async () => {
+  const target = await mkdtemp(join(tmpdir(), "wh-init-root-"));
+  try {
+    const { code } = await invoke("init", "--root", target);
+    assert.equal(code, 0);
+    const files = await readdir(join(target, ".WenHuo"));
+    assert.deepEqual(files.sort(), ["readlog.ndjson", "revlog.ndjson"]);
+    await assert.rejects(() => readdir(join(root, ".WenHuo")));
+  } finally {
+    await rm(target, { recursive: true, force: true });
+  }
 });
 
 test("queue 把未认领的笔记当文章", async () => {
@@ -354,6 +368,12 @@ test("不认识命令时退出码非零", async () => {
   assert.equal(code, 1);
 });
 
+test("命令名撞上对象原型时仍当不认识", async () => {
+  const { code, err } = await invokeCaptured("toString");
+  assert.equal(code, 1);
+  assert.match(err, /不认识的命令：toString/);
+});
+
 test("wh 不带参数就是看队列", async () => {
   await invoke("init");
   const bare = await invoke();
@@ -373,6 +393,14 @@ test("next 读队列第一条，不用打路径", async () => {
 
   const second = JSON.parse((await invoke("next", "--json")).text);
   assert.equal(second.path, "sub/随笔.md");
+});
+
+test("next 的轮次标题走 stdout", async () => {
+  await invoke("init");
+  const { code, text, err } = await invokeCaptured("next");
+  assert.equal(code, 0);
+  assert.match(text, /第 1 轮/);
+  assert.equal(err.includes("第 1 轮"), false);
 });
 
 test("next 在没有可读的时报错", async () => {
@@ -403,14 +431,15 @@ test("later 默认推一天，也可指定天数", async () => {
   await invoke("init");
   const first = JSON.parse((await invoke("next", "--json")).text);
   const one = JSON.parse((await invoke("later", "--json")).text);
+  assert.deepEqual(Object.keys(one).sort(), [...LATER_JSON_FIELDS].sort());
   assert.equal(one.days, 1);
-  assert.equal(one.dueBefore, first.due);
-  assert.equal(one.postponedTo, shift(first.due, 1));
+  assert.equal(one.due, shift(first.due, 1));
+  assert.equal("dueBefore" in one, false);
+  assert.equal("postponedTo" in one, false);
 
   const three = JSON.parse((await invoke("later", "3", "--json")).text);
   assert.equal(three.days, 3);
-  assert.equal(three.dueBefore, one.postponedTo);
-  assert.equal(three.postponedTo, shift(one.postponedTo, 3));
+  assert.equal(three.due, shift(one.due, 3));
 });
 
 test("还没读就 cut 会报错", async () => {
