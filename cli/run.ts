@@ -66,7 +66,13 @@ function parse(argv: readonly string[]): Parsed {
       continue;
     }
     const name = arg.slice(2);
-    if (name === "json" || name === "help" || name === "one" || name === "dry-run" || name === "yes") {
+    if (
+      name === "json" ||
+      name === "help" ||
+      name === "one" ||
+      name === "dry-run" ||
+      name === "yes"
+    ) {
       flags.set(name, true);
       continue;
     }
@@ -107,7 +113,11 @@ export async function run(argv: readonly string[]): Promise<number> {
   }
   setJsonMode(parsed.flags.has("json"));
 
-  if (parsed.flags.has("help") || parsed.command === "help" || parsed.command === "--help") {
+  if (
+    parsed.flags.has("help") ||
+    parsed.command === "help" ||
+    parsed.command === "--help"
+  ) {
     raw(HELP);
     return 0;
   }
@@ -123,13 +133,16 @@ export async function run(argv: readonly string[]): Promise<number> {
       case "later": {
         const rawDays = parsed.positional[0];
         const days = rawDays === undefined ? 1 : Number(rawDays);
-        if (!Number.isFinite(days)) throw new CliError("推后的天数必须是一个数字。");
+        if (!Number.isFinite(days))
+          throw new CliError("推后的天数必须是一个数字。");
         return await commandLater(cwd, days, rootOptions(parsed));
       }
       case "init":
-        return await commandInit(cwd);
-      case "queue": {        const limitRaw = parsed.flags.get("limit");
-        const limit = typeof limitRaw === "string" ? Number(limitRaw) : undefined;
+        return await commandInit(cwd, rootOptions(parsed));
+      case "queue": {
+        const limitRaw = parsed.flags.get("limit");
+        const limit =
+          typeof limitRaw === "string" ? Number(limitRaw) : undefined;
         if (limit !== undefined && (!Number.isFinite(limit) || limit <= 0)) {
           throw new CliError("--limit 需要一个正整数。");
         }
@@ -141,13 +154,17 @@ export async function run(argv: readonly string[]): Promise<number> {
       case "doctor":
         return await commandDoctor(cwd, rootOptions(parsed));
       case "read":
-        return await commandRead(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed));
+        return await commandRead(
+          cwd,
+          need(parsed, 0, "笔记路径"),
+          rootOptions(parsed)
+        );
       case "point":
         return await commandPoint(
           cwd,
           need(parsed, 0, "笔记路径"),
           need(parsed, 1, "原文"),
-          rootOptions(parsed),
+          rootOptions(parsed)
         );
       case "extract":
         return await commandExtract(cwd, need(parsed, 0, "笔记路径"), {
@@ -158,14 +175,24 @@ export async function run(argv: readonly string[]): Promise<number> {
       case "priority": {
         const raw = need(parsed, 1, "0 到 100 的整数");
         const value = Number(raw);
-        if (!Number.isFinite(value)) throw new CliError("优先级必须是一个数字。");
-        return await commandPriority(cwd, need(parsed, 0, "笔记路径或目录"), value, {
-          ...(parsed.flags.has("yes") ? { yes: true } : {}),
-          ...rootOptions(parsed),
-        });
+        if (!Number.isFinite(value))
+          throw new CliError("优先级必须是一个数字。");
+        return await commandPriority(
+          cwd,
+          need(parsed, 0, "笔记路径或目录"),
+          value,
+          {
+            ...(parsed.flags.has("yes") ? { yes: true } : {}),
+            ...rootOptions(parsed),
+          }
+        );
       }
       case "retire":
-        return await commandRetire(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed));
+        return await commandRetire(
+          cwd,
+          need(parsed, 0, "笔记路径"),
+          rootOptions(parsed)
+        );
       default:
         process.stderr.write(`不认识的命令：${parsed.command}\n\n`);
         process.stderr.write(HELP);

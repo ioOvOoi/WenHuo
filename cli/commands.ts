@@ -80,13 +80,17 @@ async function ensureId(
   return id;
 }
 
-export async function commandInit(cwd: string): Promise<number> {
-  const { created } = await initLibrary(cwd);
+export async function commandInit(
+  cwd: string,
+  flags: { root?: string } = {}
+): Promise<number> {
+  const root = flags.root ? flags.root : cwd;
+  const { created } = await initLibrary(root);
   if (isJson()) {
-    emitJson({ root: cwd, created });
+    emitJson({ root, created });
     return 0;
   }
-  out(`文火库已就绪：${cwd}`);
+  out(`文火库已就绪：${root}`);
   if (created.length > 0) out(`新建：${created.join("、")}`);
   return 0;
 }

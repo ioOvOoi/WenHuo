@@ -88,6 +88,19 @@ test("init 建两个空流水", async () => {
   assert.deepEqual(files.sort(), ["readlog.ndjson", "revlog.ndjson"]);
 });
 
+test("init --root 建到指定目录，当前目录不出现 .WenHuo", async () => {
+  const target = await mkdtemp(join(tmpdir(), "wh-init-root-"));
+  try {
+    const { code } = await invoke("init", "--root", target);
+    assert.equal(code, 0);
+    const files = await readdir(join(target, ".WenHuo"));
+    assert.deepEqual(files.sort(), ["readlog.ndjson", "revlog.ndjson"]);
+    await assert.rejects(() => readdir(join(root, ".WenHuo")));
+  } finally {
+    await rm(target, { recursive: true, force: true });
+  }
+});
+
 test("queue 把未认领的笔记当文章", async () => {
   await invoke("init");
   const { code, text } = await invoke("queue", "--json");
