@@ -1,12 +1,132 @@
 /**
- * 契约表与分发必须一致。手删 COMMANDS 里任一命令名，这条就红。
+ * 契约表与实现必须一致。
+ * 手删 COMMANDS 里任一命令名，或手删 JSON_FIELDS 里任一键，这里就红。
  */
 
 import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { COMMANDS } from "./contract.ts";
-import { DISPATCH } from "./run.ts";
+import {
+  COMMANDS,
+  DEFERRED_FIELDS,
+  JSON_FIELDS,
+  QUOTA_FIELDS,
+  QUEUE_ENTRY_FIELDS,
+} from "./contract.ts";
+import { setSink } from "./render.ts";
+import { DISPATCH, run } from "./run.ts";
+
+const sink = (text: string) => process.stdout.write(text);
+
+function keysOf(value: unknown): string[] {
+  assert.ok(
+    value !== null && typeof value === "object" && !Array.isArray(value)
+  );
+  return Object.keys(value).sort();
+}
+
+function expectKeys(value: unknown, expected: readonly string[]): void {
+  assert.deepEqual(keysOf(value), [...expected].sort());
+}
+
+async function json(
+  dir: string,
+  argv: readonly string[]
+): Promise<{ code: number; body: Record<string, unknown> }> {
+  const chunks: string[] = [];
+  setSink((text) => chunks.push(text));
+  const code = await run([...argv, "--json", "--root", dir]);
+  const text = chunks.join("");
+  assert.equal(text.length > 0, true, `${argv.join(" ")} 没有 --json 输出`);
+  return { code, body: JSON.parse(text) as Record<string, unknown> };
+}
 
 test("分发的命令名与契约表一致，少一个多一个都红", () => {
   assert.deepEqual(Object.keys(DISPATCH).sort(), [...COMMANDS].sort());
+});
+
+test("每条命令的 --json 键与契约表一致，少一个多一个都红", async () => {
+  for (const name of COMMANDS) {
+    assert.ok(name in JSON_FIELDS, `契约表缺命令：${name}`);
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), "wh-contract-"));
+  const bad = await mkdtemp(join(tmpdir(), "wh-contract-bad-"));
+  try {
+    await mkdir(join(dir, "sub"));
+    await writeFile(join(dir, "某文.md"), "# 某文\n\n==要切。==\n", "utf8");
+    await writeFile(join(dir, "sub", "随笔.md"), "没有高亮。\n", "utf8");
+
+    const init = await json(dir, ["init"]);
+    assert.equal(init.code, 0);
+    expectKeys(init.body, JSON_FIELDS.init);
+
+    const queue = await json(dir, ["queue"]);
+    assert.equal(queue.code, 0);
+    expectKeys(queue.body, JSON_FIELDS.queue);
+    const entries = queue.body.entries as unknown[];
+    assert.ok(entries.length > 0);
+    expectKeys(entries[0], QUEUE_ENTRY_FIELDS);
+    expectKeys(queue.body.quota, QUOTA_FIELDS);
+    expectKeys(queue.body.deferred, DEFERRED_FIELDS);
+
+    const doctor = await json(dir, ["doctor"]);
+    assert.equal(doctor.code, 0);
+    expectKeys(doctor.body, JSON_FIELDS.doctor);
+
+    const read = await json(dir, ["read", "某文.md"]);
+    assert.equal(read.code, 0);
+    expectKeys(read.body, JSON_FIELDS.read);
+
+    const cut = await json(dir, ["cut"]);
+    assert.equal(cut.code, 0);
+    expectKeys(cut.body, JSON_FIELDS.cut);
+
+    const extract = await json(dir, ["extract", "某文.md"]);
+    assert.equal(extract.code, 0);
+    expectKeys(extract.body, JSON_FIELDS.extract);
+
+    const point = await json(dir, ["point", "某文.md", "要切"]);
+    assert.equal(point.code, 0);
+    expectKeys(point.body, JSON_FIELDS.point);
+
+    const priority = await json(dir, ["priority", "某文.md", "20"]);
+    assert.equal(priority.code, 0);
+    expectKeys(priority.body, JSON_FIELDS.priority);
+
+    const directory = await json(dir, ["priority", "sub", "30"]);
+    assert.equal(directory.code, 0);
+    expectKeys(directory.body, JSON_FIELDS.priorityDirectory);
+
+    const later = await json(dir, ["later"]);
+    assert.equal(later.code, 0);
+    expectKeys(later.body, JSON_FIELDS.later);
+
+    const next = await json(dir, ["next"]);
+    assert.equal(next.code, 0);
+    expectKeys(next.body, JSON_FIELDS.next);
+
+    const done = await json(dir, ["done"]);
+    assert.equal(done.code, 0);
+    expectKeys(done.body, JSON_FIELDS.done);
+
+    const retire = await json(dir, ["retire", "某文.md"]);
+    assert.equal(retire.code, 0);
+    expectKeys(retire.body, JSON_FIELDS.retire);
+
+    await json(bad, ["init"]);
+    await writeFile(join(bad, ".WenHuo", "readlog.ndjson"), "坏\n", "utf8");
+    const ill = await json(bad, ["doctor"]);
+    assert.equal(ill.code, 1);
+    expectKeys(ill.body, JSON_FIELDS.doctor);
+    const findings = ill.body.findings as unknown[];
+    assert.ok(findings.length > 0);
+    expectKeys(findings[0], JSON_FIELDS.finding);
+  } finally {
+    setSink(sink);
+    await rm(dir, { recursive: true, force: true });
+    await rm(bad, { recursive: true, force: true });
+  }
 });
