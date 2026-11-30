@@ -32,7 +32,9 @@ export function journalPath(root: string, file: string): string {
 }
 
 /** 建 .WenHuo 与两个空流水。已存在时不动。 */
-export async function initLibrary(root: string): Promise<{ created: string[] }> {
+export async function initLibrary(
+  root: string
+): Promise<{ created: string[] }> {
   const created: string[] = [];
   await mkdir(libraryDir(root), { recursive: true });
   for (const file of [READLOG, REVLOG]) {
@@ -99,7 +101,10 @@ export async function loadLibrary(root: string): Promise<LoadedLibrary> {
   return {
     root,
     notes,
-    problems: [...scanProblems.map((p) => `${p.path}: ${p.message}`), ...journal.problems],
+    problems: [
+      ...scanProblems.map((p) => `${p.path}: ${p.message}`),
+      ...journal.problems,
+    ],
     projection: projectTopics(journal.events),
     events: journal.events,
   };

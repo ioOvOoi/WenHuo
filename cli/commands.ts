@@ -54,16 +54,24 @@ function findNote(library: LoadedLibrary, target: string): Note {
   const wanted = target.replace(/\\/g, "/").replace(/^\.\//, "");
   const exact = library.notes.find((note) => note.path === wanted);
   if (exact) return exact;
-  const byName = library.notes.filter((note) => basename(note.path) === basename(wanted));
+  const byName = library.notes.filter(
+    (note) => basename(note.path) === basename(wanted)
+  );
   if (byName.length === 1) return byName[0] as Note;
   if (byName.length > 1) {
-    throw new CliError(`有 ${byName.length} 篇同名笔记，请写完整路径：${byName.map((n) => n.path).join("、")}`);
+    throw new CliError(
+      `有 ${byName.length} 篇同名笔记，请写完整路径：${byName.map((n) => n.path).join("、")}`
+    );
   }
   throw new CliError(`库里找不到这篇笔记：${target}`);
 }
 
 /** 认领：没有 id 就地写一行。只写文件，不记事件。 */
-async function ensureId(root: string, library: LoadedLibrary, note: Note): Promise<NoteId> {
+async function ensureId(
+  root: string,
+  library: LoadedLibrary,
+  note: Note
+): Promise<NoteId> {
   if (note.id !== null) return note.id;
   const id = newId(allIds(library));
   const absolute = join(root, note.path);
@@ -88,12 +96,17 @@ export interface QueueFlags {
   readonly limit?: number;
 }
 
-export async function commandQueue(cwd: string, flags: QueueFlags): Promise<number> {
+export async function commandQueue(
+  cwd: string,
+  flags: QueueFlags
+): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const result = await queueFor(root, library);
   const day = today();
-  const entries = flags.limit ? result.entries.slice(0, flags.limit) : result.entries;
+  const entries = flags.limit
+    ? result.entries.slice(0, flags.limit)
+    : result.entries;
   const fresh = result.fresh;
 
   if (isJson()) {
@@ -112,7 +125,9 @@ export async function commandQueue(cwd: string, flags: QueueFlags): Promise<numb
     return 0;
   }
 
-  heading(`今日队列 ${day}　文章 ${DEFAULT_QUOTA.article} / 切片 ${DEFAULT_QUOTA.slice} / 总量 ${DEFAULT_QUOTA.total}`);
+  heading(
+    `今日队列 ${day}　文章 ${DEFAULT_QUOTA.article} / 切片 ${DEFAULT_QUOTA.slice} / 总量 ${DEFAULT_QUOTA.total}`
+  );
   if (fresh.size > 0) out(`今天才切的 ${fresh.size} 片，明天才入队。`);
   if (entries.length === 0) {
     out("（空）今天没有该读的东西。");
@@ -123,14 +138,17 @@ export async function commandQueue(cwd: string, flags: QueueFlags): Promise<numb
       const kind = entry.category === "article" ? "文章" : "切片";
       const due = entry.due === null ? "未读" : `到期 ${entry.due}`;
       return [`${kind}  ${entry.path}`, `P${entry.priority}  ${due}`] as const;
-    }),
+    })
   );
   const deferred = result.deferred.article + result.deferred.slice;
   if (deferred > 0) out(`\n另有 ${deferred} 条超出上限，顺延。`);
   return 0;
 }
 
-export async function commandDoctor(cwd: string, flags: { root?: string }): Promise<number> {
+export async function commandDoctor(
+  cwd: string,
+  flags: { root?: string }
+): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const findings: Array<{ kind: string; detail: string }> = [];
@@ -148,7 +166,10 @@ export async function commandDoctor(cwd: string, flags: { root?: string }): Prom
   }
   for (const [id, paths] of byId) {
     if (paths.length > 1) {
-      findings.push({ kind: "重复 id", detail: `${id} 出现在 ${paths.join("、")}` });
+      findings.push({
+        kind: "重复 id",
+        detail: `${id} 出现在 ${paths.join("、")}`,
+      });
     }
   }
 
@@ -158,12 +179,17 @@ export async function commandDoctor(cwd: string, flags: { root?: string }): Prom
 
   for (const id of library.projection.states.keys()) {
     if (!byId.has(id)) {
-      findings.push({ kind: "已消失", detail: `${id} 在流水里有状态，但库里找不到带这个 id 的笔记` });
+      findings.push({
+        kind: "已消失",
+        detail: `${id} 在流水里有状态，但库里找不到带这个 id 的笔记`,
+      });
     }
   }
 
   const unclaimed = library.notes.filter((note) => note.id === null).length;
-  const articles = [...library.projection.states.values()].filter((s) => kindOf(s) === "article").length;
+  const articles = [...library.projection.states.values()].filter(
+    (s) => kindOf(s) === "article"
+  ).length;
   const slices = library.projection.states.size - articles;
 
   if (isJson()) {
@@ -195,7 +221,11 @@ export async function commandDoctor(cwd: string, flags: { root?: string }): Prom
   return 1;
 }
 
-export async function commandRead(cwd: string, target: string, flags: { root?: string }): Promise<number> {
+export async function commandRead(
+  cwd: string,
+  target: string,
+  flags: { root?: string }
+): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const note = findNote(library, target);
@@ -204,26 +234,52 @@ export async function commandRead(cwd: string, target: string, flags: { root?: s
 }
 
 /** 读一轮：认领、写 read 事件、打印正文。读与 next 共用。 */
-async function readOnce(root: string, library: LoadedLibrary, note: Note): Promise<void> {
+async function readOnce(
+  root: string,
+  library: LoadedLibrary,
+  note: Note
+): Promise<void> {
   const id = await ensureId(root, library, note);
   const state = library.projection.states.get(id) ?? initialState(id);
   const day = today();
-  const { state: next, intervalBefore } = readTopic(state, day, DEFAULT_A_FACTOR);
-  await appendEvent(root, { kind: "read", at: Date.now(), id, day, intervalBefore });
+  const { state: next, intervalBefore } = readTopic(
+    state,
+    day,
+    DEFAULT_A_FACTOR
+  );
+  await appendEvent(root, {
+    kind: "read",
+    at: Date.now(),
+    id,
+    day,
+    intervalBefore,
+  });
 
   if (isJson()) {
-    emitJson({ id, path: note.path, day, reps: next.reps, due: next.due, intervalDays: next.intervalDays });
+    emitJson({
+      id,
+      path: note.path,
+      day,
+      reps: next.reps,
+      due: next.due,
+      intervalDays: next.intervalDays,
+    });
     return;
   }
-  process.stderr.write(`# ${note.path}　第 ${next.reps} 轮，下次 ${next.due}（${next.intervalDays} 天后）\n`);
-  const shown = renderBody(note.body, { width: terminalWidth(), color: useColor(process.stdout) });
+  process.stderr.write(
+    `# ${note.path}　第 ${next.reps} 轮，下次 ${next.due}（${next.intervalDays} 天后）\n`
+  );
+  const shown = renderBody(note.body, {
+    width: terminalWidth(),
+    color: useColor(process.stdout),
+  });
   if (shown !== "") raw(`${shown}\n`);
 }
 
 /** 今天的队列与新鲜切片，供 next 与 queue 共用。 */
 async function queueFor(
   root: string,
-  library: LoadedLibrary,
+  library: LoadedLibrary
 ): Promise<{
   entries: readonly QueueEntry[];
   fresh: Set<NoteId>;
@@ -247,7 +303,10 @@ async function queueFor(
 }
 
 /** `wh next`：读队列第一条，不用打路径。 */
-export async function commandNext(cwd: string, flags: { root?: string } = {}): Promise<number> {
+export async function commandNext(
+  cwd: string,
+  flags: { root?: string } = {}
+): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const { entries } = await queueFor(root, library);
@@ -275,7 +334,10 @@ function currentNote(library: LoadedLibrary): Note {
 }
 
 /** `wh cut`：切刚读那篇的高亮。 */
-export async function commandCut(cwd: string, flags: { root?: string } = {}): Promise<number> {
+export async function commandCut(
+  cwd: string,
+  flags: { root?: string } = {}
+): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const note = currentNote(library);
@@ -283,7 +345,10 @@ export async function commandCut(cwd: string, flags: { root?: string } = {}): Pr
 }
 
 /** `wh done`：了结刚读那篇。 */
-export async function commandDone(cwd: string, flags: { root?: string } = {}): Promise<number> {
+export async function commandDone(
+  cwd: string,
+  flags: { root?: string } = {}
+): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const note = currentNote(library);
@@ -291,15 +356,25 @@ export async function commandDone(cwd: string, flags: { root?: string } = {}): P
 }
 
 /** `wh later [n]`：把刚读那篇推到 n 天后（默认 1）。不记欠账。 */
-export async function commandLater(cwd: string, days = 1, flags: { root?: string } = {}): Promise<number> {
-  if (!Number.isFinite(days) || days < 1) throw new CliError("推后的天数至少是 1。");
+export async function commandLater(
+  cwd: string,
+  days = 1,
+  flags: { root?: string } = {}
+): Promise<number> {
+  if (!Number.isFinite(days) || days < 1)
+    throw new CliError("推后的天数至少是 1。");
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const note = currentNote(library);
   const id = note.id;
   if (id === null) throw new CliError(`这篇还没有 id：${note.path}`);
   const rounded = Math.round(days);
-  await appendEvent(root, { kind: "postpone", at: Date.now(), id, days: rounded });
+  await appendEvent(root, {
+    kind: "postpone",
+    at: Date.now(),
+    id,
+    days: rounded,
+  });
   const state = library.projection.states.get(id) ?? initialState(id);
   const dueBefore = state.due;
   const postponedTo = dueBefore === null ? null : addDays(dueBefore, rounded);
@@ -307,7 +382,9 @@ export async function commandLater(cwd: string, days = 1, flags: { root?: string
     emitJson({ id, path: note.path, days: rounded, dueBefore, postponedTo });
     return 0;
   }
-  out(`已推后 ${rounded} 天：${note.path}${postponedTo === null ? "" : `　下次 ${postponedTo}`}`);
+  out(
+    `已推后 ${rounded} 天：${note.path}${postponedTo === null ? "" : `　下次 ${postponedTo}`}`
+  );
   return 0;
 }
 
@@ -315,7 +392,7 @@ export async function commandPoint(
   cwd: string,
   target: string,
   anchor: string,
-  flags: { root?: string } = {},
+  flags: { root?: string } = {}
 ): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
@@ -331,7 +408,7 @@ export async function commandPriority(
   cwd: string,
   target: string,
   value: number,
-  flags: { yes?: boolean; root?: string } = {},
+  flags: { yes?: boolean; root?: string } = {}
 ): Promise<number> {
   if (!Number.isFinite(value) || value < 0 || value > 100) {
     throw new CliError("优先级取 0 到 100 之间的整数。");
@@ -343,13 +420,20 @@ export async function commandPriority(
   // 目录形式：整批改。默认只报不写，要 --yes 才落盘。
   const directory = await asDirectory(root, target);
   if (directory !== null) {
-    const members = library.notes.filter((note) => note.path.startsWith(directory));
+    const members = library.notes.filter((note) =>
+      note.path.startsWith(directory)
+    );
     if (members.length === 0) {
       throw new CliError(`这个目录下没有笔记：${target}`);
     }
     if (!flags.yes) {
       if (isJson()) {
-        emitJson({ directory, priority: rounded, notes: members.map((note) => note.path), written: false });
+        emitJson({
+          directory,
+          priority: rounded,
+          notes: members.map((note) => note.path),
+          written: false,
+        });
         return 0;
       }
       out(`将把 ${members.length} 篇的优先级改成 ${rounded}：`);
@@ -359,10 +443,20 @@ export async function commandPriority(
     }
     for (const note of members) {
       const id = await ensureId(root, library, note);
-      await appendEvent(root, { kind: "priority", at: Date.now(), id, value: rounded });
+      await appendEvent(root, {
+        kind: "priority",
+        at: Date.now(),
+        id,
+        value: rounded,
+      });
     }
     if (isJson()) {
-      emitJson({ directory, priority: rounded, notes: members.map((note) => note.path), written: true });
+      emitJson({
+        directory,
+        priority: rounded,
+        notes: members.map((note) => note.path),
+        written: true,
+      });
       return 0;
     }
     out(`已把 ${members.length} 篇的优先级改成 ${rounded}。`);
@@ -371,15 +465,26 @@ export async function commandPriority(
 
   const note = findNote(library, target);
   const id = await ensureId(root, library, note);
-  await appendEvent(root, { kind: "priority", at: Date.now(), id, value: rounded });
+  await appendEvent(root, {
+    kind: "priority",
+    at: Date.now(),
+    id,
+    value: rounded,
+  });
   if (isJson()) emitJson({ id, priority: rounded });
   else out(`优先级 ${rounded}：${note.path}`);
   return 0;
 }
 
 /** target 是不是库里一个真实存在的目录？是就返回带斜杠的统一前缀。 */
-async function asDirectory(root: string, target: string): Promise<string | null> {
-  const relative = target.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+|\/+$/g, "");
+async function asDirectory(
+  root: string,
+  target: string
+): Promise<string | null> {
+  const relative = target
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .replace(/^\/+|\/+$/g, "");
   if (relative === "" || relative === ".") return "";
   try {
     const info = await stat(join(root, relative));
@@ -392,7 +497,7 @@ async function asDirectory(root: string, target: string): Promise<string | null>
 export async function commandRetire(
   cwd: string,
   target: string,
-  flags: { root?: string } = {},
+  flags: { root?: string } = {}
 ): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
@@ -405,7 +510,8 @@ export async function commandRetire(
     emitJson({ id, retired: true, children: kids.map((k) => k.id) });
   } else {
     out(`已了结：${note.path}`);
-    if (kids.length > 0) out(`它下面还有 ${kids.length} 条子条目，子条目的父关系不会自动改。`);
+    if (kids.length > 0)
+      out(`它下面还有 ${kids.length} 条子条目，子条目的父关系不会自动改。`);
   }
   return 0;
 }
@@ -424,7 +530,7 @@ export interface ExtractFlags {
 export async function commandExtract(
   cwd: string,
   target: string,
-  flags: ExtractFlags = {},
+  flags: ExtractFlags = {}
 ): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
@@ -433,22 +539,27 @@ export async function commandExtract(
 
   const highlights = parseHighlights(note.body);
   if (highlights.length === 0) {
-    throw new CliError("这篇正文里没有 ==高亮==。先在 Obsidian 里把要切的话高亮起来。");
+    throw new CliError(
+      "这篇正文里没有 ==高亮==。先在 Obsidian 里把要切的话高亮起来。"
+    );
   }
 
   // 已经切过的：任何子切片正文里已经逐字包含它。
   const existing = new Set<string>();
   for (const child of childrenOf(library.projection.states, parentId)) {
-    const childNote = library.notes.find((candidate) => candidate.id === child.id);
+    const childNote = library.notes.find(
+      (candidate) => candidate.id === child.id
+    );
     if (childNote) existing.add(childNote.body);
   }
   const pending = highlights.filter(
-    (mark) => ![...existing].some((body) => body.includes(mark.text)),
+    (mark) => ![...existing].some((body) => body.includes(mark.text))
   );
   const chosen = flags.one ? pending.slice(0, 1) : pending;
 
   if (chosen.length === 0) {
-    if (isJson()) emitJson({ parent: parentId, created: [], skipped: highlights.length });
+    if (isJson())
+      emitJson({ parent: parentId, created: [], skipped: highlights.length });
     else out(`这篇的 ${highlights.length} 处高亮都切过了。`);
     return 0;
   }
@@ -471,11 +582,21 @@ export async function commandExtract(
     if (flags.dryRun) continue;
     await mkdir(join(root, relativeFolder), { recursive: true });
     await writeFile(join(root, relative), text, "utf8");
-    await appendEvent(root, { kind: "extract", at: Date.now(), parent: parentId, child: id });
+    await appendEvent(root, {
+      kind: "extract",
+      at: Date.now(),
+      parent: parentId,
+      child: id,
+    });
   }
 
   if (isJson()) {
-    emitJson({ parent: parentId, created, skipped: highlights.length - chosen.length, dryRun: flags.dryRun ?? false });
+    emitJson({
+      parent: parentId,
+      created,
+      skipped: highlights.length - chosen.length,
+      dryRun: flags.dryRun ?? false,
+    });
     return 0;
   }
   if (flags.dryRun) {

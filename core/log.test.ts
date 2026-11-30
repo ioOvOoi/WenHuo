@@ -4,12 +4,18 @@ import { parseNdjson, serializeLog, stringifyEntry } from "./log.ts";
 
 test("跳过空行与尾部换行", () => {
   const text = '{"a":1}\n\n{"a":2}\n';
-  assert.deepEqual(parseNdjson<{ a: number }>(text, "test"), [{ a: 1 }, { a: 2 }]);
+  assert.deepEqual(parseNdjson<{ a: number }>(text, "test"), [
+    { a: 1 },
+    { a: 2 },
+  ]);
 });
 
 test("坏行报出文件名与行号，不静默丢弃", () => {
   const text = '{"a":1}\n不是 JSON\n{"a":3}\n';
-  assert.throws(() => parseNdjson(text, "revlog.ndjson"), /revlog\.ndjson:2 不是合法 JSON/);
+  assert.throws(
+    () => parseNdjson(text, "revlog.ndjson"),
+    /revlog\.ndjson:2 不是合法 JSON/
+  );
 });
 
 test("半个对象也要报错", () => {
