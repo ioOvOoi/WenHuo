@@ -139,12 +139,12 @@ test("父条目没设过优先级时，切片取默认值", () => {
   assert.equal(states.get("b")?.priority, 50);
 });
 
-test("阅读点取最后一条", () => {
+test("point 事件重放时忽略", () => {
   const { states } = projectTopics([
     { kind: "point", at: at(1), id: "a", anchor: "第一句" },
     { kind: "point", at: at(2), id: "a", anchor: "第二句" },
   ]);
-  assert.equal(states.get("a")?.read, "第二句");
+  assert.equal(states.size, 0);
 });
 
 test("评分事件在阶段 1 被忽略", () => {

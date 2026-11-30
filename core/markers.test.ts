@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  findReadPoint,
+  MarkerError,
   normalizeQuoted,
   parseClozes,
   parseHighlights,
+  READ_POINT,
   renderCloze,
   stripMarks,
+  writeReadPoint,
 } from "./markers.ts";
 
 const SAMPLE =
@@ -110,4 +114,84 @@ test("normalizeQuoted 给每一行加引用前缀", () => {
 
 test("normalizeQuoted 保留行内缩进", () => {
   assert.equal(normalizeQuoted("  缩进一行"), ">   缩进一行");
+});
+
+test("没有阅读点时返回 null", () => {
+  assert.equal(findReadPoint("正文。\n"), null);
+});
+
+test("偏移能切回阅读点那一行", () => {
+  const text = "甲\n<!-- wh-point -->\n乙\n";
+  const mark = findReadPoint(text);
+  assert.ok(mark);
+  assert.equal(text.slice(mark.start, mark.end), "<!-- wh-point -->\n");
+});
+
+test("多行阅读点认最后一行", () => {
+  const text = "<!-- wh-point -->\n中\n<!-- wh-point -->\n";
+  const mark = findReadPoint(text);
+  assert.ok(mark);
+  assert.ok(mark.start > 0);
+  assert.equal(text.slice(mark.start, mark.end), "<!-- wh-point -->\n");
+});
+
+test("代码围栏里的阅读点不算", () => {
+  const text = "```\n<!-- wh-point -->\n```\n正文\n<!-- wh-point -->\n";
+  const mark = findReadPoint(text);
+  assert.ok(mark);
+  assert.equal(text.slice(0, mark.start).includes("正文"), true);
+});
+
+test("写入默认追到末尾，保留 CRLF", () => {
+  assert.equal(
+    writeReadPoint("甲\r\n乙\r\n"),
+    "甲\r\n乙\r\n<!-- wh-point -->\r\n"
+  );
+});
+
+test("写入保留 BOM，再找仍能对上偏移", () => {
+  const next = writeReadPoint("\uFEFF甲\n");
+  assert.equal(next, "\uFEFF甲\n<!-- wh-point -->\n");
+  const mark = findReadPoint(next);
+  assert.ok(mark);
+  assert.equal(next.slice(mark.start, mark.end), `${READ_POINT}\n`);
+});
+
+test("再写一次仍然只有一行，且落在末尾", () => {
+  const once = writeReadPoint("<!-- wh-point -->\n甲\n乙\n");
+  assert.equal(once, "甲\n乙\n<!-- wh-point -->\n");
+  assert.equal(writeReadPoint(once), once);
+});
+
+test("围栏里的那一行留着，外面的收成一行", () => {
+  const text = "```\n<!-- wh-point -->\n```\n<!-- wh-point -->\n甲\n";
+  assert.equal(
+    writeReadPoint(text),
+    "```\n<!-- wh-point -->\n```\n甲\n<!-- wh-point -->\n"
+  );
+});
+
+test("纯 CR 行尾也保留", () => {
+  assert.equal(writeReadPoint("甲\r乙\r"), "甲\r乙\r<!-- wh-point -->\r");
+});
+
+test("末尾围栏未闭合时报错，不写这一行", () => {
+  assert.throws(() => writeReadPoint("```\n甲\n"), MarkerError);
+});
+
+test("给了位置就插在那一行之前", () => {
+  const text = "甲\n乙\n丙\n";
+  assert.equal(
+    writeReadPoint(text, text.indexOf("丙")),
+    "甲\n乙\n<!-- wh-point -->\n丙\n"
+  );
+});
+
+test("位置越界时夹在文件两端", () => {
+  assert.equal(writeReadPoint("甲\n", -5), "<!-- wh-point -->\n甲\n");
+  assert.equal(writeReadPoint("甲\n", 999), "甲\n<!-- wh-point -->\n");
+});
+
+test("空文件只写这一行", () => {
+  assert.equal(writeReadPoint(""), "<!-- wh-point -->\n");
 });
