@@ -13,7 +13,7 @@
 
 1. **阅读路径零 AI、零外网。** 不变。
 2. **流水是正本，frontmatter 是投影。** 重算结果与 frontmatter 不同时以流水为准，覆盖回去并在 stderr 说改了哪个字段（ADR 0036）。
-3. **正文一个字不改。** 只碰 frontmatter 里的 `wh:` 与三个状态字段；插入或替换都在原始字节上做，保留 CRLF/LF/CR 与 BOM。
+3. **正文只改一行。** frontmatter 写 `wh:` 与 `wh-due`、`wh-priority`；正文里唯一允许的改动是一行 `<!-- wh-point -->`（ADR 0042）。其余字节不动，保留 CRLF/LF/CR 与 BOM。
 4. **队列不落盘。** 每次由重放结果加当日流水现算。
 5. **不设缓存。** 每次扫全库。
 6. **失败退出码非零，错误写 stderr，人读输出写 stdout。** 机器读走 `--json`，字段名与 `core` 类型同名。
@@ -37,14 +37,13 @@ my-vault/
 
 ## 身份与状态字段
 
-frontmatter 里最多四个键：
+frontmatter 里最多三个键：
 
 ```yaml
 ---
 wh: "3f2a9c81"
 wh-due: 2026-12-03
 wh-priority: 40
-wh-point: "这里读到某一句原文"
 ---
 ```
 
@@ -53,7 +52,8 @@ wh-point: "这里读到某一句原文"
 | `wh` | 认领时写一次 | 没被认领；任何写命令碰到就地认领 |
 | `wh-due` | 每次读、推后后写 | 从流水重算并补回 |
 | `wh-priority` | 改优先级后写 | 从流水重算，缺省 50 |
-| `wh-point` | 记阅读点时写 | 从流水重算 |
+
+阅读点不在 frontmatter 里，是正文中单独一行 `<!-- wh-point -->`（ADR 0042）。它标位置不标内容，删掉即清除，挪动即改位置。一篇最多一行，多行时认最后一行。代码围栏内的不算。
 
 - id 一律加双引号写入：全数字的 id 会被 YAML 读成数字，Obsidian 回写时可能改值（见 `docs/research/obsidian-data-model.md`）。读的时候引号可有可无，裸写的旧文件照旧认。
 - id 是 8 位十六进制，首次被写命令碰到时随机生成，生成前查一遍已存在的 id 确保不重复。
@@ -141,7 +141,7 @@ wh-point: "这里读到某一句原文"
 | `wh doctor` | 报重复 id、缺父、非法日期、已消失的 id、坏行 | 零写入 |
 | `wh init` | 建 `.WenHuo/` 与两个空流水 | 只建目录 |
 | `wh read <笔记>` | 认领 + 记一轮阅读，打正文 | 一行 id + 一条 read + `wh-due` |
-| `wh point <笔记> <原文>` | 记阅读点 | 一条 point + `wh-point` |
+| `wh point <笔记>` | 在正文里插一行 `<!-- wh-point -->` | 改一行正文 |
 | `wh extract <笔记>` | 把正文里每处 `==高亮==` 切成一片 | 新文件 + extract |
 | `wh priority <笔记\|目录> <0-100>` | 改优先级；目录形式默认只报不写 | 一条 priority / 一批 + `wh-priority` |
 | `wh retire <笔记>` | 了结 | 一条 retire |
