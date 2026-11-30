@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import { dayKey } from "../core/day.ts";
 import { run } from "./run.ts";
 import { setSink } from "./render.ts";
 
@@ -30,6 +31,25 @@ async function invoke(
   printed = [];
   const code = await run(argv);
   return { code, text: printed.join("") };
+}
+
+async function invokeCaptured(
+  ...argv: string[]
+): Promise<{ code: number; text: string; err: string }> {
+  const errs: string[] = [];
+  const write = process.stderr.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    errs.push(
+      typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8")
+    );
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    const result = await invoke(...argv);
+    return { ...result, err: errs.join("") };
+  } finally {
+    process.stderr.write = write;
+  }
 }
 
 before(async () => {
@@ -318,6 +338,117 @@ test("还没读就 cut 会报错", async () => {
   await invoke("init");
   const { code } = await invoke("cut");
   assert.equal(code, 1);
+});
+
+test("末尾半行不丢已有阅读，坏行进 .bad", async () => {
+  await invoke("init");
+  await writeFile(
+    join(root, "sub", "坏.md"),
+    '---\nwh: "note0001"\n---\n\n正文\n',
+    "utf8"
+  );
+  const day = dayKey(Date.now());
+  const read = JSON.stringify({
+    kind: "read",
+    at: 3_000,
+    id: "note0001",
+    day,
+    intervalBefore: null,
+  });
+  await writeFile(
+    join(root, ".WenHuo", "readlog.ndjson"),
+    `${read}\n{"kind":"read"`,
+    "utf8"
+  );
+
+  const first = await invokeCaptured("queue", "--json");
+  assert.equal(first.code, 0);
+  const paths = JSON.parse(first.text).entries.map(
+    (entry: { path: string }) => entry.path
+  );
+  assert.equal(paths.includes("sub/坏.md"), false);
+  assert.match(first.err, /readlog\.ndjson:2 最后一行不完整/);
+  const bad = await readFile(
+    join(root, ".WenHuo", "readlog.ndjson.bad"),
+    "utf8"
+  );
+  assert.match(bad, /\{"kind":"read"/);
+
+  await invokeCaptured("queue", "--json");
+  const again = await readFile(
+    join(root, ".WenHuo", "readlog.ndjson.bad"),
+    "utf8"
+  );
+  assert.equal(again.split('{"kind":"read"').length, 2);
+});
+
+test("中间坏行之后的优先级仍生效", async () => {
+  await invoke("init");
+  await writeFile(
+    join(root, "sub", "坏.md"),
+    '---\nwh: "note0001"\n---\n\n正文\n',
+    "utf8"
+  );
+  const lines = [
+    JSON.stringify({ kind: "priority", at: 1_000, id: "note0001", value: 10 }),
+    "不是 JSON",
+    JSON.stringify({ kind: "priority", at: 2_000, id: "note0001", value: 11 }),
+    "",
+  ].join("\n");
+  await writeFile(join(root, ".WenHuo", "readlog.ndjson"), lines, "utf8");
+
+  const { code, text, err } = await invokeCaptured("queue", "--json");
+  assert.equal(code, 0);
+  const entry = JSON.parse(text).entries.find(
+    (item: { path: string }) => item.path === "sub/坏.md"
+  );
+  assert.equal(entry.priority, 11);
+  assert.match(err, /readlog\.ndjson:2 不是合法 JSON，之后的记录仍被读取/);
+});
+
+test("事件时间倒退时非零退出，消息带文件名与两个时间", async () => {
+  await invoke("init");
+  const lines = [
+    JSON.stringify({ kind: "retire", at: 2_000, id: "note0001" }),
+    JSON.stringify({ kind: "retire", at: 1_000, id: "note0001" }),
+    "",
+  ].join("\n");
+  await writeFile(join(root, ".WenHuo", "readlog.ndjson"), lines, "utf8");
+
+  const { code, err } = await invokeCaptured("queue");
+  assert.equal(code, 1);
+  assert.match(err, /readlog\.ndjson 事件时间倒退：2000 → 1000/);
+});
+
+test("doctor 报出非法日期，queue 不崩", async () => {
+  await invoke("init");
+  await writeFile(
+    join(root, "sub", "坏.md"),
+    '---\nwh: "note0001"\n---\n\n正文\n',
+    "utf8"
+  );
+  const line = JSON.stringify({
+    kind: "read",
+    at: 1_000,
+    id: "note0001",
+    day: "2026-02-31",
+    intervalBefore: null,
+  });
+  await writeFile(join(root, ".WenHuo", "readlog.ndjson"), `${line}\n`, "utf8");
+
+  const queue = await invokeCaptured("queue", "--json");
+  assert.equal(queue.code, 0);
+
+  const doctor = await invokeCaptured("doctor", "--json");
+  assert.equal(doctor.code, 1);
+  const findings = JSON.parse(doctor.text).findings as Array<{
+    kind: string;
+    detail: string;
+  }>;
+  const dated = findings.find((item) => item.kind === "非法日期");
+  assert.ok(dated);
+  assert.match(dated.detail, /sub\/坏\.md（note0001）/);
+  assert.match(dated.detail, /2026-02-31/);
 });
 
 function shift(day: string, days: number): string {

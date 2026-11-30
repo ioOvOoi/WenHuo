@@ -145,6 +145,23 @@ export async function commandQueue(
   return 0;
 }
 
+function problemKind(problem: string): string {
+  if (problem.includes("非法日期")) return "非法日期";
+  if (problem.includes("不是合法 JSON") || problem.includes("最后一行不完整"))
+    return "坏行";
+  return "流水";
+}
+
+/** 非法日期的问题里只有 id。库里能对上笔记时，把路径补进同一句。 */
+function attachNotePath(detail: string, notes: readonly Note[]): string {
+  const match = /笔记 (\S+) 的 day/.exec(detail);
+  if (!match) return detail;
+  const id = match[1];
+  const note = notes.find((item) => item.id === id);
+  if (!note) return detail;
+  return detail.replace(`笔记 ${id}`, `笔记 ${note.path}（${id}）`);
+}
+
 export async function commandDoctor(
   cwd: string,
   flags: { root?: string }
@@ -154,7 +171,8 @@ export async function commandDoctor(
   const findings: Array<{ kind: string; detail: string }> = [];
 
   for (const problem of library.problems) {
-    findings.push({ kind: "流水", detail: problem });
+    const detail = attachNotePath(problem, library.notes);
+    findings.push({ kind: problemKind(detail), detail });
   }
 
   const byId = new Map<NoteId, string[]>();
