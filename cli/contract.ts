@@ -1,7 +1,18 @@
 /**
  * 命令面契约。删一个名字必须同时改这里和测试（ADR 0039）。
  * 分发表在 cli/run.ts，两边不等测试就红。
+ *
+ * --json 的键也在这张表上。和 core 同名的键用类型收住，
+ * 信封上多出来的键靠实测：多一个少一个都红。
  */
+
+import type {
+  ExtractEvent,
+  PostponeEvent,
+  ReadEvent,
+} from "../core/journal.ts";
+import type { QueueCategory, QueueEntry } from "../core/queue.ts";
+import type { Note, Quota, TopicState } from "../core/types.ts";
 
 export const COMMANDS = [
   "queue",
@@ -18,8 +29,86 @@ export const COMMANDS = [
   "init",
 ] as const;
 
+type Exact<A extends string, B extends string> = [Exclude<A, B>] extends [never]
+  ? [Exclude<B, A>] extends [never]
+    ? true
+    : false
+  : false;
+
+function exact<A extends string, B extends string>(_match: Exact<A, B>): void {}
+
+/** 队列条目原样倒出 QueueEntry，不改名、不多给字段。 */
+export const QUEUE_ENTRY_FIELDS = [
+  "id",
+  "path",
+  "category",
+  "priority",
+  "due",
+] as const;
+exact<keyof QueueEntry, (typeof QUEUE_ENTRY_FIELDS)[number]>(true);
+
+/** 配额原样倒出 Quota。 */
+export const QUOTA_FIELDS = ["article", "slice", "total"] as const;
+exact<keyof Quota, (typeof QUOTA_FIELDS)[number]>(true);
+
+/** 顺延条数的键就是队列的两类。 */
+export const DEFERRED_FIELDS = ["article", "slice"] as const;
+exact<QueueCategory, (typeof DEFERRED_FIELDS)[number]>(true);
+
 /**
- * `later --json` 的键。`due` 与 TopicState.due 同名，是推后之后的到期日。
- * 不另起 dueBefore / postponedTo（硬规则 6）。
+ * 每条命令 --json 的顶层键。
+ * read / next 来自同一轮阅读。cut / done 分别走 extract / retire，键必须相同。
+ * priority 的目录形式是另一套键，单独登记。
  */
-export const LATER_JSON_FIELDS = ["id", "path", "days", "due"] as const;
+export const JSON_FIELDS = {
+  init: ["created", "root"],
+  queue: ["deferred", "entries", "quota", "today"],
+  doctor: ["articles", "findings", "notes", "root", "slices", "unclaimed"],
+  finding: ["detail", "kind"],
+  read: ["day", "due", "id", "intervalDays", "path", "reps"],
+  next: ["day", "due", "id", "intervalDays", "path", "reps"],
+  later: ["days", "due", "id", "path"],
+  point: ["id", "read"],
+  extract: ["created", "dryRun", "parent", "skipped"],
+  cut: ["created", "dryRun", "parent", "skipped"],
+  priority: ["id", "priority"],
+  priorityDirectory: ["directory", "notes", "priority", "written"],
+  retire: ["children", "id", "retired"],
+  done: ["children", "id", "retired"],
+} as const satisfies Record<
+  (typeof COMMANDS)[number] | "finding" | "priorityDirectory",
+  readonly string[]
+>;
+
+type ReadJsonKey = (typeof JSON_FIELDS.read)[number];
+type LaterJsonKey = (typeof JSON_FIELDS.later)[number];
+type PointJsonKey = (typeof JSON_FIELDS.point)[number];
+type PriorityJsonKey = (typeof JSON_FIELDS.priority)[number];
+
+function coreName<T extends true>(_ok: T): void {}
+
+coreName<
+  ReadJsonKey extends keyof TopicState | keyof Note | keyof ReadEvent
+    ? true
+    : false
+>(true);
+coreName<
+  LaterJsonKey extends keyof TopicState | keyof Note | keyof PostponeEvent
+    ? true
+    : false
+>(true);
+coreName<PointJsonKey extends keyof TopicState ? true : false>(true);
+coreName<PriorityJsonKey extends keyof TopicState ? true : false>(true);
+coreName<
+  "parent" extends (typeof JSON_FIELDS.extract)[number]
+    ? "parent" extends keyof ExtractEvent
+      ? true
+      : false
+    : false
+>(true);
+coreName<
+  "id" | "retired" extends (typeof JSON_FIELDS.retire)[number] ? true : false
+>(true);
+
+/** `later --json` 的键。`due` 是推后之后的到期日。 */
+export const LATER_JSON_FIELDS = JSON_FIELDS.later;

@@ -580,9 +580,15 @@ export async function commandExtract(
   const chosen = flags.one ? pending.slice(0, 1) : pending;
 
   if (chosen.length === 0) {
-    if (isJson())
-      emitJson({ parent: parentId, created: [], skipped: highlights.length });
-    else out(`这篇的 ${highlights.length} 处高亮都切过了。`);
+    if (isJson()) {
+      // 与下方同一套键。缺 dryRun 时，同一命令会有两套 --json。
+      emitJson({
+        parent: parentId,
+        created: [],
+        skipped: highlights.length,
+        dryRun: false,
+      });
+    } else out(`这篇的 ${highlights.length} 处高亮都切过了。`);
     return 0;
   }
 
