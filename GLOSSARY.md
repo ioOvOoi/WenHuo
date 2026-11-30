@@ -15,7 +15,7 @@ _Avoid_: 仓库、全局库、工作区
 _Avoid_: 素材、被管文档、笔记源文件
 
 **状态字段（State field）**
-frontmatter 里 `wh-due` / `wh-priority` / `wh-point` 这几个键。它们是流水的投影，删了能从流水重算，改了会被流水覆盖并提示。
+frontmatter 里 `wh-due` / `wh-priority` 这两个键。它们是流水的投影，删了能从流水重算，改了会被流水覆盖并提示。阅读点不在这里，它是正文里单独一行 `<!-- wh-point -->`。
 _Avoid_: 元数据、属性、元信息
 
 **条目（Item）**

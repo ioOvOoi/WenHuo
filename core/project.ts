@@ -96,11 +96,9 @@ export function projectTopics(
         states.set(event.id, { ...state, retired: true });
         break;
       }
-      case "point": {
-        const state = put(states, event.id);
-        states.set(event.id, { ...state, read: event.anchor });
+      case "point":
+        // 阅读点在正文注释里（ADR 0042）。事件类型保留，重放时忽略。
         break;
-      }
       case "grade":
         // 阶段 1 没有卡片。评分事件保留在类型里，重放时忽略。
         break;

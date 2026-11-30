@@ -5,7 +5,12 @@
  * `{{cN::文字}}` 挖空，生成一张编号为 cN 的卡片。
  *
  * 不做嵌套：`{{c1::外 {{c2::内}}}}` 视为两处未闭合，报错。
+ *
+ * 另外管阅读点那一行 `<!-- wh-point -->`（ADR 0042）：它标位置不标内容，
+ * 读写都在原始字节上做，保留 CRLF/LF/CR 与 BOM。
  */
+
+import { dominantEol, splitLines } from "./frontmatter.ts";
 
 export interface ClozeMark {
   readonly marker: string;
@@ -83,8 +88,7 @@ export function parseHighlights(text: string): HighlightMark[] {
   for (let m = HIGHLIGHT.exec(text); m !== null; m = HIGHLIGHT.exec(text)) {
     const body = m[1];
     if (body === undefined) continue;
-    if (fences.some(([start, end]) => m.index >= start && m.index < end))
-      continue;
+    if (isFenced({ start: m.index }, fences)) continue;
     marks.push({ text: body, start: m.index, end: m.index + m[0].length });
   }
   return marks;
@@ -143,4 +147,115 @@ export function stripMarks(text: string): string {
   return text
     .replace(/\{\{c\d+::([\s\S]*?)\}\}/g, "$1")
     .replace(/==([^=]+)==/g, "$1");
+}
+
+/*
+ * 阅读点（ADR 0042）。
+ *
+ * 正文里单独一行 `<!-- wh-point -->`，标位置不标内容。
+ * 读写都在原始字节上做：行尾符与 BOM 一律保留。
+ */
+
+/** 阅读点那一行的固定文字。不含行尾符。 */
+export const READ_POINT = "<!-- wh-point -->";
+
+/** 字节顺序标记。写回时原样放回。 */
+const BOM = "\uFEFF";
+
+/** 这一行的文字就是阅读点（前后空白允许）。 */
+function isReadPointText(text: string): boolean {
+  return text.trim() === READ_POINT;
+}
+
+/** 正文里的一处阅读点，报的是它所在行的位置。 */
+export interface ReadPointMark {
+  /** 在这一行之前已经有多少个字符，也就是这一行的起点。 */
+  readonly start: number;
+  /** 行尾符之后的偏移，也就是这一行的终点（不含）。 */
+  readonly end: number;
+}
+
+/** 这一行是否落在代码围栏里。围栏内的标记一律不认。 */
+function isFenced(
+  line: { start: number },
+  fences: ReadonlyArray<readonly [number, number]>
+): boolean {
+  return fences.some(([start, end]) => line.start >= start && line.start < end);
+}
+
+/**
+ * 找出阅读点所在行。
+ *
+ * - 一篇里有多行时，认最后一行。
+ * - 代码围栏（``` 与 ~~~）里的不算。
+ * - 找不到返回 null：这篇没有阅读点，从开头读，不报错。
+ */
+export function findReadPoint(text: string): ReadPointMark | null {
+  const shift = text.startsWith(BOM) ? 1 : 0;
+  const body = shift === 0 ? text : text.slice(1);
+  const fences = fencedRanges(body);
+  let found: ReadPointMark | null = null;
+  for (const line of splitLines(body)) {
+    if (!isReadPointText(line.text)) continue;
+    if (isFenced(line, fences)) continue;
+    found = { start: line.start + shift, end: line.end + shift };
+  }
+  return found;
+}
+
+/**
+ * 把阅读点写到新位置，返回新全文。
+ *
+ * - 先删掉文件里已有的所有阅读点行，再在 `at` 处插一行。
+ * - `at` 默认是文件末尾。插在某一行中间时，新行落在这一行的前面。
+ * - 除这一行之外，返回值的其余字节与入参逐字相同：行尾符、BOM 都不动。
+ */
+export function writeReadPoint(text: string, at?: number): string {
+  const bom = text.startsWith(BOM) ? BOM : "";
+  const body = bom === "" ? text : text.slice(1);
+  const lines = splitLines(body);
+  const fences = fencedRanges(body);
+  const eol = dominantEol(lines);
+
+  // 空文件：只写这一行。
+  if (body === "") return `${bom}${READ_POINT}${eol}`;
+
+  // 末尾的围栏没合上时，这一行会被当成围栏内容，写进去也读不回来。
+  const tail = fences[fences.length - 1];
+  if (tail !== undefined && tail[1] === body.length) {
+    throw new MarkerError(
+      "正文末尾的代码围栏没有闭合。先把 ``` 或 ~~~ 补上，再记阅读点。"
+    );
+  }
+
+  const kept: Array<{ text: string; start: number; eol: string }> = [];
+  for (const line of lines) {
+    if (!isFenced(line, fences) && isReadPointText(line.text)) continue;
+    kept.push({ text: line.text, start: line.start, eol: line.eol });
+  }
+
+  const target =
+    at === undefined ? body.length : Math.max(0, Math.min(at, body.length));
+
+  // 插在哪一行之前。落在文件末尾时追加到最后。
+  let insertAt = kept.length;
+  if (target < body.length) {
+    const index = kept.findIndex((line) => line.start >= target);
+    if (index !== -1) insertAt = index;
+  }
+
+  const parts = kept.slice();
+  parts.splice(insertAt, 0, { text: READ_POINT, start: -1, eol });
+
+  // 原文件以行尾符结尾时，新行也带一个；原来就没结尾换行的，最后一行也不补。
+  const endedWithEol = /[\r\n]$/.test(body);
+  const rendered = parts
+    .map((part, index) => {
+      const isLast = index === parts.length - 1;
+      if (isLast && !endedWithEol) return part.text;
+      return part.text + (part.eol === "" ? eol : part.eol);
+    })
+    .join("");
+
+  return bom + rendered;
 }

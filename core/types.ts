@@ -34,8 +34,6 @@ export interface TopicState {
   readonly priority: number;
   /** 了结。笔记还在，不再进队列。 */
   readonly retired: boolean;
-  /** 阅读点：上次读到的那一句原文。 */
-  readonly read: string | null;
   /** 上次读的日期，YYYY-MM-DD。没有读过为 null。 */
   readonly last: string | null;
   /** 下次到期日。null 表示立刻可读。 */
@@ -67,7 +65,6 @@ export function initialState(id: NoteId): TopicState {
     parent: null,
     priority: DEFAULT_PRIORITY,
     retired: false,
-    read: null,
     last: null,
     due: null,
     reps: 0,

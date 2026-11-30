@@ -39,13 +39,17 @@ export function splitLines(text: string): Line[] {
 }
 
 /** 文件里最常见的行尾符；一个都没有时用平台无关的 \n。 */
-function dominantEol(lines: readonly Line[]): string {
+export function dominantEol(lines: readonly Line[]): string {
   let crlf = 0;
   let lf = 0;
+  let cr = 0;
   for (const line of lines) {
     if (line.eol === "\r\n") crlf++;
     else if (line.eol === "\n") lf++;
+    else if (line.eol === "\r") cr++;
   }
+  // 纯 CR 的文件以前被当成 LF，写回后行尾符就变了（ADR 0042 要求保留）。
+  if (cr > crlf && cr > lf) return "\r";
   return crlf > lf ? "\r\n" : "\n";
 }
 
@@ -102,7 +106,10 @@ export function parseId(text: string): NoteId | null {
  * 返回 frontmatter 之后的正文，原样未归一化。
  * 没有 frontmatter 时整篇都是正文。
  */
-export function splitNote(text: string): { frontmatter: string | null; body: string } {
+export function splitNote(text: string): {
+  frontmatter: string | null;
+  body: string;
+} {
   const lines = splitLines(text);
   const end = fenceEnd(lines);
   if (end === -1) return { frontmatter: null, body: text };
@@ -132,7 +139,9 @@ export function writeId(text: string, id: NoteId): string {
     for (let i = 1; i < end; i++) {
       const line = lines[i] as Line;
       if (!ID_LINE.test(line.text)) continue;
-      return text.slice(0, line.start) + idLine(id) + line.eol + text.slice(line.end);
+      return (
+        text.slice(0, line.start) + idLine(id) + line.eol + text.slice(line.end)
+      );
     }
     const close = lines[end] as Line;
     const inserted = `${idLine(id)}${close.eol === "" ? eol : close.eol}`;

@@ -88,7 +88,7 @@ test("每条命令的 --json 键与契约表一致，少一个多一个都红", 
     assert.equal(extract.code, 0);
     expectKeys(extract.body, JSON_FIELDS.extract);
 
-    const point = await json(dir, ["point", "某文.md", "要切"]);
+    const point = await json(dir, ["point", "某文.md"]);
     assert.equal(point.code, 0);
     expectKeys(point.body, JSON_FIELDS.point);
 
