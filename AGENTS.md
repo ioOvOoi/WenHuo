@@ -7,6 +7,7 @@
 - 领域词汇：`GLOSSARY.md`。改代码前先读，命名按它，不用它标了 `_Avoid_` 的词
 - 决策：`docs/adr/`。输出与既有 ADR 冲突时明确点出来，不静默覆盖
 - 调研：`docs/research/`。渐进阅读的原始原则与出处在这里
+- 包是深模块：新增或导入一个包之前先读 [packages/README.md](./packages/README.md)
 
 ## Agent skills
 
@@ -28,11 +29,11 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
 
 ### 分支
 
-| 分支 | 是什么 | 谁能进 |
-| --- | --- | --- |
-| `main` | 用户拿到的版本，任何时候拉下来都能跑 | 只从 `dev` 合入，且 `npm run check` 全绿 |
-| `dev` | 日常集成分支 | 所有小步分支合进来 |
-| `<type>/<slug>` | 一小步 | 从 `dev` 切，做完合回 `dev` 后删除 |
+| 分支            | 是什么                               | 谁能进                                   |
+| --------------- | ------------------------------------ | ---------------------------------------- |
+| `main`          | 用户拿到的版本，任何时候拉下来都能跑 | 只从 `dev` 合入，且 `npm run check` 全绿 |
+| `dev`           | 日常集成分支                         | 所有小步分支合进来                       |
+| `<type>/<slug>` | 一小步                               | 从 `dev` 切，做完合回 `dev` 后删除       |
 
 `<type>` 只能是 `feat` `fix` `docs` `refactor` `test` `chore` `ci` `build` `perf` `style` `revert`。`<slug>` 用小写英文与连字符，两到四个词：`feat/cli-daily-verbs`、`fix/postpone-due-base`。
 
