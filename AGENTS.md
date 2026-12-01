@@ -3,10 +3,11 @@
 把一本 Obsidian vault 变成一条可读完、可回忆的队列。概念照搬 SuperMemo 的渐进阅读，卡片算法用 FSRS。
 
 - 命令：`wh`，入口 `cli/main.ts`（阶段 1 已可用：`wh` / `wh next` / `wh cut` / `wh later` / `wh done`）
-- 检查：`npm run check`（`tsc --noEmit` + `node --test`）
+- 检查：`npm run check`（`tsc --noEmit` + `depcruise` + `node --test`）
 - 领域词汇：`GLOSSARY.md`。改代码前先读，命名按它，不用它标了 `_Avoid_` 的词
 - 决策：`docs/adr/`。输出与既有 ADR 冲突时明确点出来，不静默覆盖
 - 调研：`docs/research/`。渐进阅读的原始原则与出处在这里
+- 回顾与评审：`docs/reviews/`。提改进建议前先读这里，已经判定过的事别再重提
 - 包是深模块：新增或导入一个包之前先读 [packages/README.md](./packages/README.md)
 
 ## Agent skills
@@ -14,6 +15,10 @@
 ### Issue tracker
 
 GitHub Issues in `ioOvOoi/WenHuo`, driven by the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Verify
+
+How to prove a change runs before you commit it. See `docs/agents/verify.md`.
 
 ### Triage labels
 
@@ -62,6 +67,8 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
 2. **验证**：`npm run check` 的真实数字，例如 `npm run check：128 项通过`。没跑就写没跑，不估算、不沿用旧数字。
 
 改了既有决定时，正文写 `Supersedes: ADR-00xx`。
+
+提交前 `.husky/pre-commit` 会跑 prettier、`npm run typecheck`、`npm run test`。prettier 改了你 `git add` 的文件是预期的，不用回滚；混进大面积纯格式 diff 时拆成单独一次提交。验收用 `--root` 指向临时库，别在仓库根或真实 vault 上跑写命令（见 `docs/agents/verify.md`）。
 
 ### 流程
 
