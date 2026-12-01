@@ -14,7 +14,7 @@ import {
   writeReadPoint,
   type ReadPointMark,
 } from "../core/markers.ts";
-import { idLine, splitLines, writeId } from "../core/frontmatter.ts";
+import { idLine, splitLines, splitNote, writeId } from "../core/frontmatter.ts";
 import type { Event } from "../core/journal.ts";
 import { buildQueue, type QueueEntry } from "../core/queue.ts";
 import { readTopic } from "../core/schedule.ts";
@@ -432,9 +432,14 @@ export async function commandPoint(
   const note = findNote(library, target);
   const absolute = join(root, note.path);
   const before = await readFile(absolute, "utf8");
+  // 行号按文件算，与编辑器里看到的一致（nvim 传的就是 buffer 行号）。
+  const bodyStart = before.length - splitNote(before).body.length;
   // 先把行号校验完，越界就一个字节也不写。
   const offset =
     flags.at === undefined ? undefined : offsetOfLine(before, flags.at);
+  if (offset !== undefined && offset < bodyStart) {
+    throw new CliError("阅读点只能记在正文里，frontmatter 那几行不算。");
+  }
   let after: string;
   try {
     after = writeReadPoint(before, offset);
@@ -465,7 +470,7 @@ function offsetOfLine(text: string, line: number): number {
   return target === undefined ? text.length : target.start;
 }
 
-/** 标记落在第几行（1 起）。找不到时退回第 1 行。 */
+/** 标记落在第几行（1 起，按文件算）。找不到时退回第 1 行。 */
 function lineOfOffset(text: string, mark: ReadPointMark | null): number {
   if (mark === null) return 1;
   const index = splitLines(text).findIndex((line) => line.start === mark.start);
