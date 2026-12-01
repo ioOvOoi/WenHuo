@@ -68,7 +68,7 @@ export const JSON_FIELDS = {
   read: ["day", "due", "id", "intervalDays", "path", "reps"],
   next: ["day", "due", "id", "intervalDays", "path", "reps"],
   later: ["days", "due", "id", "path"],
-  point: ["id", "path"],
+  point: ["line", "path"],
   extract: ["created", "dryRun", "parent", "skipped"],
   cut: ["created", "dryRun", "parent", "skipped"],
   priority: ["id", "priority"],
@@ -97,9 +97,11 @@ coreName<
     ? true
     : false
 >(true);
-coreName<PointJsonKey extends keyof TopicState | keyof Note ? true : false>(
-  true
-);
+coreName<
+  Exclude<PointJsonKey, "line"> extends keyof TopicState | keyof Note
+    ? true
+    : false
+>(true);
 coreName<PriorityJsonKey extends keyof TopicState ? true : false>(true);
 coreName<
   "parent" extends (typeof JSON_FIELDS.extract)[number]

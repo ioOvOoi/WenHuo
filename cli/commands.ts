@@ -12,8 +12,9 @@ import {
   normalizeQuoted,
   parseHighlights,
   writeReadPoint,
+  type ReadPointMark,
 } from "../core/markers.ts";
-import { idLine, writeId } from "../core/frontmatter.ts";
+import { idLine, splitLines, writeId } from "../core/frontmatter.ts";
 import type { Event } from "../core/journal.ts";
 import { buildQueue, type QueueEntry } from "../core/queue.ts";
 import { readTopic } from "../core/schedule.ts";
@@ -424,25 +425,51 @@ export async function commandLater(
 export async function commandPoint(
   cwd: string,
   target: string,
-  flags: { root?: string } = {}
+  flags: { at?: number; root?: string } = {}
 ): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const note = findNote(library, target);
-  const id = await ensureId(root, library, note);
   const absolute = join(root, note.path);
   const before = await readFile(absolute, "utf8");
+  // 先把行号校验完，越界就一个字节也不写。
+  const offset =
+    flags.at === undefined ? undefined : offsetOfLine(before, flags.at);
   let after: string;
   try {
-    after = writeReadPoint(before);
+    after = writeReadPoint(before, offset);
   } catch (error) {
     if (error instanceof MarkerError) throw new CliError(error.message);
     throw error;
   }
   if (after !== before) await writeFile(absolute, after, "utf8");
-  if (isJson()) emitJson({ id, path: note.path });
-  else out(`阅读点已记：${note.path}`);
+  const line = lineOfOffset(after, findReadPoint(after));
+  // 阅读点在正文里，不写流水，也就不给笔记抢分配 id（ADR 0042）。
+  if (isJson()) emitJson({ line, path: note.path });
+  else out(`阅读点已记：${note.path} 第 ${line} 行`);
   return 0;
+}
+
+/** 行数，与 findReadPoint 的视角一致。 */
+function lineCount(text: string): number {
+  return splitLines(text).length;
+}
+
+/** 1 起的行号变成字符偏移，落在那一行的行首。 */
+function offsetOfLine(text: string, line: number): number {
+  const total = lineCount(text);
+  if (!Number.isInteger(line) || line < 1 || line > total + 1) {
+    throw new CliError(`行号取 1 到 ${total + 1}。`);
+  }
+  const target = splitLines(text)[line - 1];
+  return target === undefined ? text.length : target.start;
+}
+
+/** 标记落在第几行（1 起）。找不到时退回第 1 行。 */
+function lineOfOffset(text: string, mark: ReadPointMark | null): number {
+  if (mark === null) return 1;
+  const index = splitLines(text).findIndex((line) => line.start === mark.start);
+  return index === -1 ? 1 : index + 1;
 }
 
 export async function commandPriority(
