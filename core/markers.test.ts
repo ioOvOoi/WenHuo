@@ -63,6 +63,30 @@ test("多行高亮整段取出", () => {
   );
 });
 
+test("行内代码里的 == 不算高亮", () => {
+  // 真实形状：比较运算跨了两行，被 HIGHLIGHT 配成一对。
+  const text =
+    "- `blendEnable_ == false` → `ONE / ZERO`（覆盖）\n" +
+    "- `blendEnable_ == true` → `SRC_ALPHA / ONE_MINUS_SRC_ALPHA`（标准 over）\n";
+  assert.deepEqual(parseHighlights(text), []);
+});
+
+test("高亮里带行内代码仍然算高亮", () => {
+  const text = "==见 `foo` 函数==";
+  assert.deepEqual(
+    parseHighlights(text).map((mark) => mark.text),
+    ["见 `foo` 函数"]
+  );
+});
+
+test("同一行的行内代码不影响真高亮", () => {
+  const text = "`a == b` 与 ==真正要高亮的一句== 不一样";
+  assert.deepEqual(
+    parseHighlights(text).map((mark) => mark.text),
+    ["真正要高亮的一句"]
+  );
+});
+
 test("编号重复抛错，不会静默覆盖", () => {
   assert.throws(
     () => parseClozes("{{c1::甲}} 和 {{c1::乙}}"),

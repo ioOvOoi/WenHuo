@@ -80,18 +80,82 @@ export function parseClozes(text: string): ClozeMark[] {
   return marks;
 }
 
-/** 取出全部高亮，按出现顺序。高亮不生成卡片。代码围栏里的不算。 */
+/** 取出全部高亮，按出现顺序。高亮不生成卡片。代码围栏与行内代码里的不算。 */
 export function parseHighlights(text: string): HighlightMark[] {
   const marks: HighlightMark[] = [];
   const fences = fencedRanges(text);
+  const code = inlineCodeRanges(text);
   HIGHLIGHT.lastIndex = 0;
   for (let m = HIGHLIGHT.exec(text); m !== null; m = HIGHLIGHT.exec(text)) {
     const body = m[1];
     if (body === undefined) continue;
     if (isFenced({ start: m.index }, fences)) continue;
-    marks.push({ text: body, start: m.index, end: m.index + m[0].length });
+    // 两端的 `==` 有一个落在行内代码里，就不是 Markdown 高亮。
+    // 否则 `` `a == b` `` 与下一行的 `` `c == d` `` 会被配成一对，切出代码片段。
+    const end = m.index + m[0].length;
+    if (isInside(m.index, code)) {
+      // 开口在代码里：这个匹配是假的，但它把后面的真高亮一起吞了。
+      // 从开口的 == 之后重找，不能直接 continue。
+      HIGHLIGHT.lastIndex = m.index + 2;
+      continue;
+    }
+    if (isInside(end - 1, code)) continue;
+    marks.push({ text: body, start: m.index, end });
   }
   return marks;
+}
+
+/** 偏移是否落在某个区间里（左闭右开）。 */
+function isInside(
+  offset: number,
+  ranges: ReadonlyArray<readonly [number, number]>
+): boolean {
+  return ranges.some(([start, end]) => offset >= start && offset < end);
+}
+
+/**
+ * 行内代码的 [start, end) 区间，含两端反引号。
+ * 只在同一行内配对：反引号不跨换行，跟 Markdown 的行内代码一致。
+ * 反引号段数必须相等（`` `x` `` 与 ``` ``a`b`` ``` 各自配对）。
+ */
+function inlineCodeRanges(text: string): Array<readonly [number, number]> {
+  const ranges: Array<readonly [number, number]> = [];
+  for (const line of splitLines(text)) {
+    const raw = line.text;
+    let i = 0;
+    while (i < raw.length) {
+      if (raw[i] !== "`") {
+        i++;
+        continue;
+      }
+      let openLen = 0;
+      while (i + openLen < raw.length && raw[i + openLen] === "`") openLen++;
+      const contentStart = i + openLen;
+      let j = contentStart;
+      let closeEnd = -1;
+      while (j < raw.length) {
+        if (raw[j] !== "`") {
+          j++;
+          continue;
+        }
+        let runLen = 0;
+        while (j + runLen < raw.length && raw[j + runLen] === "`") runLen++;
+        if (runLen === openLen) {
+          closeEnd = j + runLen;
+          break;
+        }
+        j += runLen;
+      }
+      // 没配上对的反引号不算代码，就当普通文字继续往后找。
+      if (closeEnd === -1) {
+        i = contentStart;
+        continue;
+      }
+      ranges.push([line.start + i, line.start + closeEnd]);
+      i = closeEnd;
+    }
+  }
+  return ranges;
 }
 
 /** 代码围栏的 [start, end) 区间。``` 与 ~~~ 都算，未闭合的围栏算到文件尾。 */
