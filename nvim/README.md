@@ -1,0 +1,99 @@
+# 文火 · Neovim 键位层
+
+在编辑器里走完渐进阅读的一天：看队列、读、切、记阅读点、推后、了结。**Lua 不写文件**，所有写入交给 `wh`（ADR 0040）。
+
+## 依赖
+
+| 需要                                                                                 | 用途                               | 必需 |
+| ------------------------------------------------------------------------------------ | ---------------------------------- | ---- |
+| Neovim ≥ 0.10                                                                        | `vim.system`、`nvim_open_win`      | 是   |
+| `wh` 在 PATH 里                                                                      | 所有写入                           | 是   |
+| [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim) | 把 `==高亮==` 渲成底色、表格与标题 | 否   |
+| [image.nvim](https://github.com/3rd/image.nvim)                                      | 正文里的图片                       | 否   |
+
+`wh` 装法（仓库根执行一次）：
+
+```powershell
+npm link
+```
+
+渲染类插件是可选的：没装也能读，只是没有底色。
+
+## 装法
+
+lazy.nvim，一行：
+
+```lua
+{
+  dir = "A:/Workspace/WenHuo/nvim",
+  name = "wenhuo",
+  config = function()
+    require("wh").setup()
+  end,
+}
+```
+
+`setup` 收两个可选参数：
+
+```lua
+require("wh").setup({
+  cmd = "wh",                              -- wh 可执行文件，默认 "wh"
+  root = "A:/Projects/NoteObsidian/3_渐进阅读/articles",  -- 不给就每次问 wh doctor
+})
+```
+
+`root` 不给时，第一次执行命令会跑一次 `wh doctor --json`（零写入）拿库根，之后记住。
+
+## 命令
+
+| 命令           | 做什么                                                   |
+| -------------- | -------------------------------------------------------- |
+| `:WhQueue`     | 浮动窗列今日队列，`<CR>` 读那一条，`q` 关掉              |
+| `:WhNext`      | 读队列第一条                                             |
+| `:WhCut`       | 把当前文件的高亮切成切片；不在笔记里时切「今天刚读那篇」 |
+| `:WhPoint`     | 把 `<!-- wh-point -->` 记在光标那一行之前                |
+| `:WhLater [n]` | 推后 n 天，默认 1                                        |
+| `:WhDone`      | 了结刚读那篇                                             |
+
+建议的键位（插件不替你占键）：
+
+```lua
+vim.keymap.set("n", "<leader>wq", "<cmd>WhQueue<CR>", { desc = "文火：队列" })
+vim.keymap.set("n", "<leader>wn", "<cmd>WhNext<CR>", { desc = "文火：读下一条" })
+vim.keymap.set("n", "<leader>wc", "<cmd>WhCut<CR>", { desc = "文火：切高亮" })
+vim.keymap.set("n", "<leader>wp", "<cmd>WhPoint<CR>", { desc = "文火：记阅读点" })
+vim.keymap.set("n", "<leader>wl", "<cmd>WhLater<CR>", { desc = "文火：推后一天" })
+vim.keymap.set("n", "<leader>wd", "<cmd>WhDone<CR>", { desc = "文火：了结" })
+```
+
+## 两处需要知道的行为
+
+**缓冲区有未保存的改动时，命令会拒绝执行。** `wh` 直接写盘，编辑器里没保存的改动会被覆盖。先 `:w` 或撤销。
+
+**`--at` 的行号按文件算，frontmatter 也算。** `:WhPoint` 传的就是 buffer 行号，所以两边对得上。落到 frontmatter 里会报错（`阅读点只能记在正文里`），不会把 `<!-- wh-point -->` 插到 `---` 中间。
+
+**`wh cut` 不造高亮。** 它只把正文里已有的 `==这样==` 切成切片（ADR 0031）。一片也没切出来，说明这一段里没有手打的高亮，不是命令坏了。
+
+## 自检
+
+不开界面验链路：
+
+```powershell
+$env:WH_SELFTEST_ROOT = "$env:TEMP\wh-selftest"
+nvim --headless --clean "+luafile nvim/selftest.lua"
+```
+
+它在一片临时库上跑 17 项检查：`queue` / `read` / `point --at` / `extract` / `later` 的 JSON、行号落在 frontmatter 里会报错、找不到笔记时报错、六个命令都注册了。**不碰真实 vault。**
+
+## 文件
+
+```
+nvim/
+├── lua/wh/init.lua   命令与流程，223 行
+├── lua/wh/cli.lua    调 wh 的唯一入口，55 行
+├── lua/wh/ui.lua     浮动窗队列，68 行
+├── selftest.lua      无界面自检
+└── README.md         这份
+```
+
+原型在 `prototype/neovim-preview` 分支，验证了 `vim.system` 与 `render-markdown` 两条链路，不进 `main`。
