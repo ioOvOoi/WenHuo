@@ -162,6 +162,47 @@ test("point 多给一个参数就报错，不写文件", async () => {
   assert.equal(after, before);
 });
 
+test("point --at 把标记插在指定行之前，并回报落在第几行", async () => {
+  await invoke("init");
+  const { text } = await invoke("point", "sub/某文.md", "--at", "3", "--json");
+  const body = JSON.parse(text) as { line: number; path: string };
+  assert.equal(body.path, "sub/某文.md");
+  assert.equal(body.line, 3);
+  const after = await readFile(join(root, "sub", "某文.md"), "utf8");
+  const lines = after.split("\r\n");
+  assert.equal(lines[2], "<!-- wh-point -->");
+  assert.equal(lines[0], "---");
+  // 其余字节不动。
+  assert.equal(after.replace("<!-- wh-point -->\r\n", ""), CRLF_NOTE);
+});
+
+test("point --at 越界时报错，不写文件", async () => {
+  await invoke("init");
+  const before = await readFile(join(root, "sub", "某文.md"), "utf8");
+  const { code, err } = await invokeCaptured(
+    "point",
+    "sub/某文.md",
+    "--at",
+    "999"
+  );
+  assert.equal(code, 1);
+  assert.match(err, /行号取 1 到/);
+  const after = await readFile(join(root, "sub", "某文.md"), "utf8");
+  assert.equal(after, before);
+});
+
+test("point --at 不是正整数就报错", async () => {
+  await invoke("init");
+  const { code, err } = await invokeCaptured(
+    "point",
+    "sub/某文.md",
+    "--at",
+    "0"
+  );
+  assert.equal(code, 1);
+  assert.match(err, /从 1 开始的行号/);
+});
+
 test("有阅读点时，read 从那一行之后开始打", async () => {
   await invoke("init");
   const file = join(root, "sub", "某文.md");

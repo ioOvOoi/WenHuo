@@ -30,7 +30,7 @@ const HELP = `文火 wh —— 把一本 Markdown 库变成一条可读完的队
 
 指定某一篇：
   wh read <笔记>                    读指定一篇
-  wh point <笔记>                  记阅读点
+  wh point <笔记>                  记阅读点（--at <行号> 记在指定行之前）
   wh extract <笔记>                 切指定一篇的高亮
   wh priority <笔记|目录> <0-100>    改优先级；目录形式默认只报不写
   wh retire <笔记>                  了结指定一篇
@@ -137,7 +137,15 @@ export const DISPATCH: Record<string, CommandHandler> = {
         "wh point 只收笔记路径。阅读点是正文里单独一行注释，不再收原文。"
       );
     }
-    return commandPoint(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed));
+    const atRaw = parsed.flags.get("at");
+    const at = typeof atRaw === "string" ? Number(atRaw) : undefined;
+    if (at !== undefined && (!Number.isInteger(at) || at < 1)) {
+      throw new CliError("--at 需要一个从 1 开始的行号。");
+    }
+    return commandPoint(cwd, need(parsed, 0, "笔记路径"), {
+      ...(at === undefined ? {} : { at }),
+      ...rootOptions(parsed),
+    });
   },
   extract: (cwd, parsed) =>
     commandExtract(cwd, need(parsed, 0, "笔记路径"), {
