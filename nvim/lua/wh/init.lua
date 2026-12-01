@@ -78,11 +78,16 @@ local function open(path, line)
   state.last = path
 end
 
+--- JSON null 解出来是 vim.NIL（userdata，真值），`or` 兜不住。
+local function text(value)
+  return type(value) == "string" and value or "—"
+end
+
 local function announce(data)
   notify(("%s 第 %d 轮，下次 %s"):format(
     data.path,
     data.reps or 0,
-    data.due or "—"
+    text(data.due)
   ))
 end
 
@@ -179,7 +184,7 @@ function M.later(days)
     if err ~= nil then return fail(err) end
     cli.call({ "later", tostring(days or 1) }, function(data, call_err)
       if data == nil then return fail(call_err) end
-      notify(("%s 推到 %s"):format(data.path, data.due or "—"))
+      notify(("%s 推到 %s"):format(data.path, text(data.due)))
     end)
   end)
 end

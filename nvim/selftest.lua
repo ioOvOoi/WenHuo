@@ -28,6 +28,24 @@ vim.opt.runtimepath:append(vim.fn.getcwd() .. "/nvim")
 
 local cli = require("wh.cli")
 local wh = require("wh")
+local ui = require("wh.ui")
+
+-- 真实库里大半笔记没读过，`due` 是 JSON null，解出来是 vim.NIL（userdata）。
+-- 用 `or` 兜不住，会当真值拿去拼字符串。这一条先验格式不上。
+local unread = ui.format({
+  category = "article",
+  path = "x.md",
+  priority = 50,
+  due = vim.NIL,
+})
+check("未读条目能格式化", type(unread) == "string" and unread:find("未读", 1, true) ~= nil, unread)
+local read_one = ui.format({
+  category = "article",
+  path = "y.md",
+  priority = 50,
+  due = "2026-12-03",
+})
+check("读过的条目显示到期", read_one:find("到期", 1, true) ~= nil, read_one)
 
 local function wait(fn, timeout)
   local done, result, message = false, nil, nil
