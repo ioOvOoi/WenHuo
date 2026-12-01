@@ -13,6 +13,14 @@ local function widest(lines)
   return width
 end
 
+--- 一行长什么样。due 可能是 JSON null（还没读过），vim.json 解出来是 vim.NIL，
+--- 不是 nil，所以不能用 `or` 兜。
+function M.format(entry)
+  local kind = entry.category == "article" and "文章" or "切片"
+  local due = type(entry.due) == "string" and ("到期 " .. entry.due) or "未读"
+  return ("%s  %s  P%d  %s"):format(kind, entry.path, entry.priority, due)
+end
+
 --- entries 是 `wh queue --json` 里的 entries；on_choice 收到被选中的那一条。
 function M.pick(entries, on_choice)
   if #entries == 0 then
@@ -22,14 +30,7 @@ function M.pick(entries, on_choice)
 
   local lines = {}
   for _, entry in ipairs(entries) do
-    local kind = entry.category == "article" and "文章" or "切片"
-    local due = entry.due and ("到期 " .. entry.due) or "未读"
-    lines[#lines + 1] = ("%s  %s  P%d  %s"):format(
-      kind,
-      entry.path,
-      entry.priority,
-      due
-    )
+    lines[#lines + 1] = M.format(entry)
   end
 
   local buffer = vim.api.nvim_create_buf(false, true)
