@@ -164,16 +164,34 @@ test("point 多给一个参数就报错，不写文件", async () => {
 
 test("point --at 把标记插在指定行之前，并回报落在第几行", async () => {
   await invoke("init");
-  const { text } = await invoke("point", "sub/某文.md", "--at", "3", "--json");
+  const { text } = await invoke("point", "sub/某文.md", "--at", "6", "--json");
   const body = JSON.parse(text) as { line: number; path: string };
   assert.equal(body.path, "sub/某文.md");
-  assert.equal(body.line, 3);
+  // 行号按文件算，frontmatter 也算进去。
+  assert.equal(body.line, 6);
   const after = await readFile(join(root, "sub", "某文.md"), "utf8");
-  const lines = after.split("\r\n");
-  assert.equal(lines[2], "<!-- wh-point -->");
-  assert.equal(lines[0], "---");
-  // 其余字节不动。
-  assert.equal(after.replace("<!-- wh-point -->\r\n", ""), CRLF_NOTE);
+  assert.equal(
+    after,
+    CRLF_NOTE.replace(
+      "\r\n\r\n第一段。",
+      "\r\n<!-- wh-point -->\r\n\r\n第一段。"
+    )
+  );
+});
+
+test("point --at 落在 frontmatter 里就报错，不写文件", async () => {
+  await invoke("init");
+  const before = await readFile(join(root, "sub", "某文.md"), "utf8");
+  const { code, err } = await invokeCaptured(
+    "point",
+    "sub/某文.md",
+    "--at",
+    "2"
+  );
+  assert.equal(code, 1);
+  assert.match(err, /只能记在正文里/);
+  const after = await readFile(join(root, "sub", "某文.md"), "utf8");
+  assert.equal(after, before);
 });
 
 test("point --at 越界时报错，不写文件", async () => {
