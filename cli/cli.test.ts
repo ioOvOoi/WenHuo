@@ -194,6 +194,25 @@ test("point --at 落在 frontmatter 里就报错，不写文件", async () => {
   assert.equal(after, before);
 });
 
+test("point --at 落在代码围栏里就报错，不写文件", async () => {
+  await invoke("init");
+  const note =
+    "---\ntitle: 围栏\n---\n\n正文。\n\n```ts\nconst a = 1;\n```\n\n结尾。\n";
+  const file = join(root, "sub", "围栏.md");
+  await writeFile(file, note, "utf8");
+  // 围栏内那一行：第 8 行是 `const a = 1;`。
+  const { code, err } = await invokeCaptured(
+    "point",
+    "sub/围栏.md",
+    "--at",
+    "8"
+  );
+  assert.equal(code, 1);
+  assert.match(err, /围栏/);
+  const after = await readFile(file, "utf8");
+  assert.equal(after, note);
+});
+
 test("point --at 越界时报错，不写文件", async () => {
   await invoke("init");
   const before = await readFile(join(root, "sub", "某文.md"), "utf8");

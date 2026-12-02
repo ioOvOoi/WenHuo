@@ -203,6 +203,13 @@ test("末尾围栏未闭合时报错，不写这一行", () => {
   assert.throws(() => writeReadPoint("```\n甲\n"), MarkerError);
 });
 
+test("位置落在代码围栏里时报错，不写这一行", () => {
+  assert.throws(
+    () => writeReadPoint("甲\n```\n乙\n```\n丙\n", 5),
+    /阅读点不能记在代码围栏里/
+  );
+});
+
 test("给了位置就插在那一行之前", () => {
   const text = "甲\n乙\n丙\n";
   assert.equal(

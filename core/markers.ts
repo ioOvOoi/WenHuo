@@ -301,6 +301,17 @@ export function writeReadPoint(text: string, at?: number): string {
   const target =
     at === undefined ? body.length : Math.max(0, Math.min(at, body.length));
 
+  // 位置落在围栏里时，这一行会被当成围栏内容，写进去也读不回来。
+  // 追加到文件末尾不算落在任何一行里，末尾围栏另有上面的检查。
+  if (target < body.length) {
+    const host = lines.findLast((line) => line.start <= target);
+    if (host !== undefined && isFenced(host, fences)) {
+      throw new MarkerError(
+        "阅读点不能记在代码围栏里。先把 ``` 或 ~~~ 补上，或换个位置。"
+      );
+    }
+  }
+
   // 插在哪一行之前。落在文件末尾时追加到最后。
   let insertAt = kept.length;
   if (target < body.length) {
