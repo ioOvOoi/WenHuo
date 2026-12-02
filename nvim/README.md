@@ -76,14 +76,27 @@ vim.keymap.set("n", "<leader>wd", "<cmd>WhDone<CR>", { desc = "文火：了结" 
 
 ## 自检
 
-不开界面验链路：
+不开界面验链路，一条命令：
+
+```powershell
+nvim --headless --clean "+luafile nvim/selftest.lua"
+```
+
+在仓库根执行。脚本自己造一片临时库（`$TMP` 下的随机目录）、自己写笔记、
+自己跑 `wh init`，跑完删掉。连跑两次结果一样，不需要预先准备任何东西。
+
+它跑 19 项检查：`queue` / `read` / `point --at` / `extract` / `later` 的 JSON、
+行号落在 frontmatter 里会报错、找不到笔记时报错、六个命令都注册了。**不碰真实 vault。**
+
+要指定目录就跑：
 
 ```powershell
 $env:WH_SELFTEST_ROOT = "$env:TEMP\wh-selftest"
 nvim --headless --clean "+luafile nvim/selftest.lua"
 ```
 
-它在一片临时库上跑 17 项检查：`queue` / `read` / `point --at` / `extract` / `later` 的 JSON、行号落在 frontmatter 里会报错、找不到笔记时报错、六个命令都注册了。**不碰真实 vault。**
+这种情形下脚本只清目录里的 `.WenHuo/`、`甲文.md` 与 `甲文/`，再重建；
+目录本身留着，不会删掉。不设 `WH_SELFTEST_ROOT` 时脚本删的只是自己造的那个目录。
 
 ## 文件
 
