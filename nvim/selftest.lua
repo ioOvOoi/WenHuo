@@ -2,7 +2,8 @@
 --
 --   nvim --headless --clean "+luafile nvim/selftest.lua"
 --
--- 它在一片临时库上跑，不碰任何真实笔记。
+-- 它自己造一片临时库再跑，跑完删掉，不碰任何真实笔记。没有 WH_SELFTEST_ROOT
+-- 时用 $TMP 下的随机目录；给了就用那个目录（先清掉上次留下的痕迹）。
 
 local failures = 0
 local checks = 0
@@ -17,12 +18,44 @@ local function check(name, ok, detail)
   end
 end
 
+-- 自己建的目录要删；用户指定的目录不删。
+local scratch = nil
 local root = vim.env.WH_SELFTEST_ROOT
 if root == nil or root == "" then
-  io.write("先设 WH_SELFTEST_ROOT 指向一片临时库。\n")
-  os.exit(1)
+  root = vim.fn.tempname()
+  scratch = root
 end
 root = root:gsub("\\", "/"):gsub("/+$", "")
+
+-- 这批检查依赖的形状：正文里一处 ==高亮==；`read` 补完 frontmatter 之后
+-- `# 甲` 落在第 4 行，第 5 行留给阅读点。
+local NOTE_TEXT = {
+  "# 甲",
+  "",
+  "开头一段，用来占位。",
+  "",
+  "这里是 ==要切== 的一句话。",
+  "",
+  "结尾一段。",
+}
+
+local function remove(path)
+  if vim.fn.isdirectory(path) == 1 then
+    vim.fn.delete(path, "rf")
+  elseif vim.fn.filereadable(path) == 1 then
+    vim.fn.delete(path)
+  end
+end
+
+local function cleanup()
+  if scratch == nil then
+    return
+  end
+  remove(scratch)
+  -- vim.fn.tempname() 会在它上面再建一层父目录；空了就一并收走。
+  -- "d" 只删空目录，里面还有别人的东西就留在原处。
+  pcall(vim.fn.delete, vim.fn.fnamemodify(scratch, ":h"), "d")
+end
 
 vim.opt.runtimepath:append(vim.fn.getcwd() .. "/nvim")
 
@@ -58,6 +91,37 @@ local function wait(fn, timeout)
   end
   return done, result, message
 end
+
+local function bail(message)
+  io.write(message .. "\n")
+  cleanup()
+  os.exit(1)
+end
+
+-- 舞台：先清掉上一次留下的库、笔记与切片目录，再写笔记、调 wh init。
+-- 每次都从零开始，所以连跑两次结果一致。
+local function stage()
+  remove(root .. "/.WenHuo")
+  remove(root .. "/甲文.md")
+  remove(root .. "/甲文")
+  local made = pcall(vim.fn.mkdir, root, "p")
+  if not made then
+    bail("建不了目录：" .. root)
+  end
+  if vim.fn.writefile(NOTE_TEXT, root .. "/甲文.md") ~= 0 then
+    bail("写不出 " .. root .. "/甲文.md")
+  end
+  local done, data, err = wait(function(cb)
+    cli.configure({ root = root })
+    cli.call({ "init" }, cb)
+  end)
+  -- wait 的 done 只表示回调跑过了，data 为 nil 才是真失败。
+  if not done or data == nil then
+    bail("wh init 失败：" .. tostring(err))
+  end
+end
+
+stage()
 
 -- 1. 调 wh queue --json，能解出 entries。
 local ok, data, err = wait(function(cb)
@@ -128,5 +192,6 @@ for _, name in ipairs({
   check(("注册了 :%s"):format(name), exists)
 end
 
+cleanup()
 io.write(("\n%d 项检查，%d 项失败\n"):format(checks, failures))
 os.exit(failures == 0 and 0 or 1)
