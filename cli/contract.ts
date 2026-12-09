@@ -60,11 +60,11 @@ export const QUEUE_ENTRY_FIELDS = [
 exact<keyof QueueEntry, (typeof QUEUE_ENTRY_FIELDS)[number]>(true);
 
 /** 配额原样倒出 Quota。 */
-export const QUOTA_FIELDS = ["article", "slice", "total"] as const;
+export const QUOTA_FIELDS = ["article", "card", "slice", "total"] as const;
 exact<keyof Quota, (typeof QUOTA_FIELDS)[number]>(true);
 
 /** 顺延条数的键就是队列的两类。 */
-export const DEFERRED_FIELDS = ["article", "slice"] as const;
+export const DEFERRED_FIELDS = ["article", "card", "slice"] as const;
 exact<QueueCategory, (typeof DEFERRED_FIELDS)[number]>(true);
 
 /**
@@ -79,6 +79,7 @@ export const JSON_FIELDS = {
     "articles",
     "cards",
     "findings",
+    "leeches",
     "notes",
     "root",
     "slices",
@@ -89,8 +90,8 @@ export const JSON_FIELDS = {
   next: ["day", "due", "id", "intervalDays", "path", "reps"],
   later: ["days", "due", "id", "path"],
   point: ["line", "path"],
-  extract: ["created", "dryRun", "parent", "skipped"],
-  cut: ["created", "dryRun", "parent", "skipped"],
+  extract: ["cards", "created", "dryRun", "parent", "skipped"],
+  cut: ["cards", "created", "dryRun", "parent", "skipped"],
   priority: ["id", "priority"],
   priorityDirectory: ["directory", "notes", "priority", "written"],
   retire: ["children", "id", "path", "retired"],
@@ -102,12 +103,22 @@ export const JSON_FIELDS = {
     "id",
     "intervalDays",
     "path",
+    "leech",
     "prompt",
     "reps",
     "revealed",
   ],
   flip: ["answer", "cloze", "id", "path", "revealed"],
-  grade: ["due", "elapsed", "grade", "id", "intervalDays", "path", "reps"],
+  grade: [
+    "due",
+    "elapsed",
+    "grade",
+    "id",
+    "intervalDays",
+    "leech",
+    "path",
+    "reps",
+  ],
 } as const satisfies Record<
   (typeof COMMANDS)[number] | "finding" | "priorityDirectory",
   readonly string[]

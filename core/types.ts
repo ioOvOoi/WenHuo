@@ -7,8 +7,11 @@ export type Grade = "again" | "hard" | "good" | "easy";
 /** 缺省优先级。ADR 0030：优先级只在流水里，未出现时用这个值。 */
 export const DEFAULT_PRIORITY = 50;
 
-/** 阅读间隔倍数。ADR 0029：固定 2.0，等有真实流水再定公式。 */
-export const DEFAULT_A_FACTOR = 2.0;
+/**
+ * 连续评 again 达到这次数，记为顽固卡。
+ * 一次非 again 把连续计数归零（ADR 0012）。
+ */
+export const LEECH_LAPSES = 3;
 
 /**
  * 从磁盘读到的一篇笔记。
@@ -40,22 +43,30 @@ export interface TopicState {
   readonly due: string | null;
   /** 读过的轮数。 */
   readonly reps: number;
-  /** 上一轮的间隔天数，供下一轮乘 A-Factor。没有读过为 null。 */
+  /** 上一轮 FSRS 算出的间隔天数。没有读过为 null。推迟会把它同幅加长，但不改记忆状态。 */
   readonly intervalDays: number | null;
+  /** FSRS-7 的慢痕。没有读过为 null。只活在重放里，不写 frontmatter。 */
+  readonly stability: number | null;
+  /** FSRS-7 的快痕。 */
+  readonly stabilityFast: number | null;
+  /** FSRS-7 的难度。 */
+  readonly difficulty: number | null;
 }
 
-/** 每日配额。文章与切片两个分项，加一条总量。 */
+/** 每日配额。文章、切片、卡片三个分项，加一条总量。 */
 export interface Quota {
   readonly article: number;
   readonly slice: number;
+  readonly card: number;
   readonly total: number;
 }
 
-/** 默认配额。数字是起点，靠实际使用调。 */
+/** 默认配额。数字是起点，靠实际使用调。卡片先占位，免得复习被新阅读埋掉。 */
 export const DEFAULT_QUOTA: Quota = {
   article: 10,
   slice: 30,
-  total: 40,
+  card: 20,
+  total: 60,
 };
 
 /** 全新的状态：未读、优先级缺省、未了结。 */
@@ -69,6 +80,9 @@ export function initialState(id: NoteId): TopicState {
     due: null,
     reps: 0,
     intervalDays: null,
+    stability: null,
+    stabilityFast: null,
+    difficulty: null,
   };
 }
 
@@ -98,6 +112,10 @@ export interface CardState {
   readonly stability: number | null;
   readonly stabilityFast: number | null;
   readonly difficulty: number | null;
+  /** 连续 again 的次数。非 again 归零。 */
+  readonly lapses: number;
+  /** 连续 again 达到 LEECH_LAPSES。只是提示，不自动改写、不退出队列。 */
+  readonly leech: boolean;
 }
 
 /** `wh review` 打出来的题面。不含答案。 */
@@ -110,6 +128,7 @@ export interface ReviewFace {
   readonly intervalDays: number | null;
   readonly prompt: string;
   readonly revealed: false;
+  readonly leech: boolean;
 }
 
 /** `wh flip` 揭开之后的答案。 */
@@ -130,6 +149,7 @@ export interface GradeResult {
   readonly intervalDays: number;
   readonly reps: number;
   readonly elapsed: number;
+  readonly leech: boolean;
 }
 
 /** `wh card` 从一篇里收出的卡片。 */

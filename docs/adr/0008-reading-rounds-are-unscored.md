@@ -1,6 +1,6 @@
 # 阅读轮次不打分，A-Factor 固定 2.0
 
-- Status: accepted
+- Status: superseded by ADR 0044
 
 一轮阅读指「某个根文或切片在某一天被读过」，同一天内进出多次仍然算一轮；此前从未读过的是新读，有过至少一轮记录的是续读。读完不给评分，A-Factor 固定为 2.0。
 

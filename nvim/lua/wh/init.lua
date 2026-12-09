@@ -100,7 +100,11 @@ function M.queue()
     cli.call({ "queue" }, function(data, call_err)
       if data == nil then return fail(call_err) end
       ui.pick(data.entries or {}, function(entry)
-        M.read(entry.path)
+        if entry.category == "card" then
+          M.review(entry.path)
+        else
+          M.read(entry.path)
+        end
       end)
     end)
   end)
@@ -255,12 +259,17 @@ function M.card()
 end
 
 --- `:WhReview`：题面进临时缓冲区，答案不在里面。
-function M.review()
+--- path 给定时复习那一张，否则复习队列里第一张到期卡。
+function M.review(path)
   root(function(_, err)
     if err ~= nil then
       return fail(err)
     end
-    cli.call({ "review" }, function(data, call_err)
+    local args = { "review" }
+    if type(path) == "string" and path ~= "" then
+      args = { "review", path }
+    end
+    cli.call(args, function(data, call_err)
       if data == nil then
         return fail(call_err)
       end
@@ -329,6 +338,25 @@ function M.setup(opts)
   command("WhGrade", function(args)
     M.grade(args.fargs[1] or "")
   end, "文火：给刚揭开的卡片打分", 1)
+
+  -- 大写 W。AstroNvim 的 <Leader>w 是窗口组，文火不占用那一组。
+  local maps = {
+    { "<Leader>Wq", "<cmd>WhQueue<CR>", "文火：队列" },
+    { "<Leader>Wn", "<cmd>WhNext<CR>", "文火：下一条" },
+    { "<Leader>Wc", "<cmd>WhCut<CR>", "文火：切高亮" },
+    { "<Leader>Wp", "<cmd>WhPoint<CR>", "文火：阅读点" },
+    { "<Leader>Wl", "<cmd>WhLater<CR>", "文火：推后一天" },
+    { "<Leader>Wd", "<cmd>WhDone<CR>", "文火：了结" },
+    { "<Leader>Wk", "<cmd>WhCard<CR>", "文火：收成卡片" },
+    { "<Leader>Wf", "<cmd>WhFlip<CR>", "文火：翻牌" },
+    { "<Leader>Wa", "<cmd>WhGrade again<CR>", "文火：评 again" },
+    { "<Leader>Wh", "<cmd>WhGrade hard<CR>", "文火：评 hard" },
+    { "<Leader>Wg", "<cmd>WhGrade good<CR>", "文火：评 good" },
+    { "<Leader>We", "<cmd>WhGrade easy<CR>", "文火：评 easy" },
+  }
+  for _, spec in ipairs(maps) do
+    vim.keymap.set("n", spec[1], spec[2], { desc = spec[3], silent = true })
+  end
 
   notify("装好了：:WhQueue :WhNext :WhCut :WhPoint :WhLater :WhDone :WhCard :WhReview :WhFlip :WhGrade")
 end

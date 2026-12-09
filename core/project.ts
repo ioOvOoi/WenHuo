@@ -5,13 +5,15 @@
  * 正文里有没有挖空标记，不参与这里的判断。
  */
 
-import { addDays, dayKey } from "./day.ts";
+import { addDays, dayKey, daysBetween } from "./day.ts";
 import { nextIntervalDays, nextMemory } from "./fsrs.ts";
 import type { Event, GradeEvent, ReadEvent } from "./journal.ts";
+import { READ_GRADE, scheduleRead } from "./schedule.ts";
 import {
-  DEFAULT_A_FACTOR,
+  LEECH_LAPSES,
   initialState,
   type CardState,
+  type Grade,
   type NoteId,
   type TopicState,
 } from "./types.ts";
@@ -44,6 +46,8 @@ function blankCard(
     stability: null,
     stabilityFast: null,
     difficulty: null,
+    lapses: 0,
+    leech: false,
   };
 }
 
@@ -65,6 +69,7 @@ function applyGrade(card: CardState, event: GradeEvent): CardState {
   const memory = nextMemory(prev, elapsed, event.grade);
   const intervalDays = nextIntervalDays(memory);
   const day = dayKey(event.at);
+  const lapses = event.grade === "again" ? card.lapses + 1 : 0;
   return {
     ...card,
     reps: card.reps + 1,
@@ -74,7 +79,28 @@ function applyGrade(card: CardState, event: GradeEvent): CardState {
     stability: memory.stability,
     stabilityFast: memory.stabilityFast,
     difficulty: memory.difficulty,
+    lapses,
+    leech: lapses >= LEECH_LAPSES,
   };
+}
+
+const GRADES: readonly Grade[] = ["again", "hard", "good", "easy"];
+
+function asGrade(value: Grade | undefined): Grade {
+  return value !== undefined && GRADES.includes(value) ? value : READ_GRADE;
+}
+
+/** 旧 read 事件没有 elapsed 时，用上次阅读日到这一天的间隔。 */
+function elapsedOf(
+  state: TopicState,
+  day: string,
+  recorded: number | undefined
+): number {
+  if (typeof recorded === "number" && Number.isFinite(recorded)) {
+    return Math.max(0, recorded);
+  }
+  if (state.last === null) return 0;
+  return Math.max(0, daysBetween(state.last, day));
 }
 
 function put(states: Map<NoteId, TopicState>, id: NoteId): TopicState {
@@ -85,23 +111,8 @@ function put(states: Map<NoteId, TopicState>, id: NoteId): TopicState {
   return fresh;
 }
 
-/** 一轮阅读之后的间隔：上次间隔乘 A-Factor，至少 1 天。 */
-export function nextInterval(
-  intervalBefore: number | null,
-  aFactor: number
-): number {
-  const base =
-    intervalBefore === null || intervalBefore < 1 ? 1 : intervalBefore;
-  const raw = base * aFactor;
-  if (!Number.isFinite(raw)) return 1;
-  return Math.max(1, Math.round(raw));
-}
-
 /** 重放全部事件。顺序即数组顺序；调用方负责按时间排好。 */
-export function projectTopics(
-  events: readonly Event[],
-  aFactor: number = DEFAULT_A_FACTOR
-): Projection {
+export function projectTopics(events: readonly Event[]): Projection {
   const states = new Map<NoteId, TopicState>();
   const born = new Map<NoteId, string>();
   const cards = new Map<NoteId, CardState>();
@@ -112,14 +123,11 @@ export function projectTopics(
     switch (event.kind) {
       case "read": {
         const state = put(states, event.id);
-        const interval = nextInterval(event.intervalBefore, aFactor);
-        states.set(event.id, {
-          ...state,
-          reps: state.reps + 1,
-          last: event.day,
-          due: addDays(event.day, interval),
-          intervalDays: interval,
-        });
+        const elapsed = elapsedOf(state, event.day, event.elapsed);
+        states.set(
+          event.id,
+          scheduleRead(state, event.day, elapsed, asGrade(event.grade))
+        );
         break;
       }
       case "extract": {

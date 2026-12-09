@@ -21,19 +21,21 @@ wh init --root <目录>      # 只建 .WenHuo/ 与两个空流水
 
 ## 一天怎么过
 
-| 命令                   | 做什么                       | 写入                  |
-| ---------------------- | ---------------------------- | --------------------- |
-| `wh`                   | 看今日队列                   | 零写入                |
-| `wh queue [--limit N]` | 同上，可截断                 | 零写入                |
-| `wh next`              | 读队列第一条，**不用打路径** | 一条 read             |
-| `wh cut`               | 切刚读那篇的 `==高亮==`      | 新文件 + 一条 extract |
-| `wh later [天数]`      | 把刚读那篇推后，默认 1 天    | 一条 postpone         |
-| `wh done`              | 了结刚读那篇                 | 一条 retire           |
-| `wh doctor`            | 体检：重复 id、缺父、坏行    | 零写入                |
+| 命令                   | 做什么                                     | 写入                   |
+| ---------------------- | ------------------------------------------ | ---------------------- |
+| `wh`                   | 看今日队列                                 | 零写入                 |
+| `wh queue [--limit N]` | 同上，可截断                               | 零写入                 |
+| `wh next`              | 下一条。文章记一轮阅读；到期卡片先遮住答案 | 一条 read，或一条 show |
+| `wh cut`               | 切刚读那篇的 `==高亮==`                    | 新文件 + 一条 extract  |
+| `wh later [天数]`      | 把刚读那篇推后，默认 1 天                  | 一条 postpone          |
+| `wh done`              | 了结刚读那篇                               | 一条 retire            |
+| `wh doctor`            | 体检：重复 id、缺父、坏行                  | 零写入                 |
 
 顺序是固定的：`wh` → `wh next` → `wh cut` → `wh done`（或 `wh later`）。
 
-挖空是另一条链，不替代上面这条：人在正文里写好 `{{c1::答案}}` 之后，`wh card` 收成卡片，`wh review` 看题面（答案不在输出里），`wh flip` 揭开，`wh grade again|hard|good|easy` 打分。没跑 `wh card` 之前，这篇仍是主题，`wh review` 不会因为正文里有标记就出题。阅读时人读输出会把空遮住，`--json` 的 read 仍不带正文。
+挖空：人在正文里写好 `{{c1::答案}}` 之后，**一个动作**把它收成卡片。`wh card` 就是这个动作。`wh later`、`wh done` 结束这一轮时也会收当前这篇里还没有的空；`wh cut` 会收新切片里已经写好的空。身份仍是流水里的 `card` 事件，不要因为正文里有标记就自己当它是卡片。
+
+收成之后，到期卡片排在 `wh` / `wh next` 的最前面。题面先遮住答案，`wh flip` 揭开，`wh grade again|hard|good|easy` 打分。没翻牌不能评分。`wh review` 仍可单独抽一张。阅读时人读输出也会把空遮住，`--json` 的 read / next 仍不带正文。
 
 `wh cut` / `wh later` / `wh done` 的作用对象是**今天最后读的那篇**，不是队列第一条。先读、再切、再了结，不要跳步。
 
@@ -91,32 +93,33 @@ wh queue --json
   ],
   "deferred": {
     "article": 0,
-    "slice": 0
+    "slice": 0,
+    "card": 0
   }
 }
 ```
 
-`entries` 就是 `QueueEntry`：`id` / `path` / `category`（`article` 或 `slice`）/ `priority` / `due`（`null` 表示立刻可读）。`deferred` 是被配额挡在门外的条数，顺延不算欠账。
+`entries` 就是 `QueueEntry`：`id` / `path` / `category`（`article`、`slice` 或 `card`）/ `priority` / `due`（文章和切片的 `null` 表示立刻可读，卡片的 `null` 表示新卡）。`deferred` 还有 `card`。到期卡片排在前面。`quota` 默认文章 10、切片 30、卡片 20、总量 60。
 
 `--limit N` 只截 `entries` 数组，**不会**把截掉的算进 `deferred`（实测 `--limit 1` 时 `deferred` 仍是 `0`）。想看真实剩余量就不加 `--limit`。
 
 其余命令的键（每条都对得上 `cli/contract.ts` 的表）：
 
-| 命令               | 键                                                                                               |
-| ------------------ | ------------------------------------------------------------------------------------------------ |
-| `init`             | `root` `created`                                                                                 |
-| `read` / `next`    | `id` `path` `day` `reps` `due` `intervalDays`                                                    |
-| `cut` / `extract`  | `parent` `created` `skipped` `dryRun`                                                            |
-| `later`            | `id` `path` `days` `due`                                                                         |
-| `point`            | `line` `path`                                                                                    |
-| `priority`（单篇） | `id` `priority`                                                                                  |
-| `priority`（目录） | `directory` `priority` `notes` `written`                                                         |
-| `done` / `retire`  | `id` `path` `retired` `children`                                                                 |
-| `card`             | `parent` `created` `skipped`                                                                     |
-| `review`           | `id` `path` `cloze` `due` `reps` `intervalDays` `prompt` `revealed`（`prompt` 是题面，没有答案） |
-| `flip`             | `id` `path` `cloze` `answer` `revealed`                                                          |
-| `grade`            | `id` `path` `grade` `due` `intervalDays` `reps` `elapsed`                                        |
-| `doctor`           | `root` `notes` `unclaimed` `articles` `slices` `cards` `findings`                                |
+| 命令               | 键                                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------- |
+| `init`             | `root` `created`                                                                                         |
+| `read` / `next`    | `id` `path` `day` `reps` `due` `intervalDays`                                                            |
+| `cut` / `extract`  | `parent` `created` `cards` `skipped` `dryRun`                                                            |
+| `later`            | `id` `path` `days` `due`                                                                                 |
+| `point`            | `line` `path`                                                                                            |
+| `priority`（单篇） | `id` `priority`                                                                                          |
+| `priority`（目录） | `directory` `priority` `notes` `written`                                                                 |
+| `done` / `retire`  | `id` `path` `retired` `children`                                                                         |
+| `card`             | `parent` `created` `skipped`                                                                             |
+| `review`           | `id` `path` `cloze` `due` `reps` `intervalDays` `prompt` `revealed` `leech`（`prompt` 是题面，没有答案） |
+| `flip`             | `id` `path` `cloze` `answer` `revealed`                                                                  |
+| `grade`            | `id` `path` `grade` `due` `intervalDays` `reps` `elapsed` `leech`                                        |
+| `doctor`           | `root` `notes` `unclaimed` `articles` `slices` `cards` `leeches` `findings`                              |
 
 读一轮的真实输出：
 
@@ -126,12 +129,12 @@ wh queue --json
   "path": "计算机组成/突发传输.md",
   "day": "2026-12-02",
   "reps": 1,
-  "due": "2026-12-04",
-  "intervalDays": 2
+  "due": "2026-12-07",
+  "intervalDays": 5
 }
 ```
 
-`reps` 是轮数，`intervalDays` 是这次算出的间隔（A-Factor 固定 2.0），`due` 是下次到期日。同一天重复 `read` 也会推进排程（实测第 1、2、3 轮分别是 2、4、8 天）。
+`reps` 是轮数。`intervalDays` 是 FSRS-7 在这一轮 **good** 下算出的间隔，`due` 是下次到期日。阅读没有 again/hard/good/easy，流水里这条 `read` 的 `grade` 固定是 `good`（ADR 0044）。第一次读 elapsed 为 0。同一天再读一次会再记一条 `read`。卡片的四档评分只走 `wh grade`，写在 revlog。
 
 **`--json` 不带正文。** 要正文就不加 `--json`，读 stdout。
 
@@ -200,11 +203,22 @@ wh queue --json
 - **退出码 0 也可能有 stderr。** `.WenHuo/*.ndjson` 有坏行时只打 `警告：readlog.ndjson:2 最后一行不完整，已截断到上一个完整记录`，命令照常成功（坏行原文进 `.ndjson.bad`）。警告不算失败。
 - **`doctor` 是例外。** 它发现问题时退出码 1，但 `--json` 的 `findings` 告诉你具体是哪条；空 `findings` 才是零问题。
 
-## 模型输出：第一批不需要
+## 阅读路径零 AI
 
-本版 CLI 不调模型，也没有 `append` / `synthesize` 这类把文本喂回来的命令（ADR 0027、0037）。`--json` 只出状态，正文由 `wh read` / `wh next` 打到 stdout。
+`wh next`、`wh read`、`wh cut`、`wh flip`、`wh grade` 不调用模型，也不访问外网。核心里没有模型客户端。你在这些命令的执行过程中不要插入自己的生成结果去改队列或到期日。
 
-所以第一批**不需要** stdin。你的判断只通过学习材料、不进入库；要写回库的东西只能是 `wh` 自己的命令产生的。将来接模型输出时会走 stdin，那时再更新本文件。
+## 阅读之外可以做的增强
+
+下面这些发生在人还没按「下一条」的时候，或者人把一条命令跑完之后。你的建议用话说出来。要写进库，只跑 `wh`。
+
+1. **建议摘录。** 人把笔记打开之后，指出哪一句值得切，请人自己打上 `==高亮==`。不要替他改文件。他标好之后再跑 `wh cut`。
+2. **建议挖空措辞。** 按「一句只考一个点」给出 `{{c1::答案}}` 的写法，请人写进正文。写好后跑 `wh card`（不带路径就是刚读的那篇，或带上当前文件）。然后告诉他：下次 `wh next` 会先遮住答案，`wh flip` 之后才能 `wh grade`。
+3. **建议优先级。** 看过 `wh queue --json` 之后，用 `wh priority <笔记> <0-100>` 调整。0 最优先。目录形式先不加 `--yes`，把将要改的篇目念给人听。
+4. **处理顽固卡。** `wh grade` 的 `leech` 为 true，或 `wh doctor` 的人读输出列出了顽固卡。不要改原文糊弄。按这四步，每步都是 `wh` 或人写的标记：
+   - 请人在来源里把这一块拆成更短的 `==高亮==`，并写上更小的挖空。
+   - `wh cut` 切出新切片（切片里的挖空会在同一次收成卡片）。
+   - 若挖空写在已经切好的切片上，再跑一次 `wh card`。
+   - `wh retire <旧卡片路径>` 了结旧卡。不要删文件。
 
 ## 不要做什么
 
@@ -213,8 +227,9 @@ wh queue --json
 - **不自己算队列。** 队列是派生结果，配额、到期日、优先级都由 `wh queue` 现算。不要读 `readlog.ndjson` 自己推。
 - **不在阅读与背卡路径里调模型。** 阅读、切片、了结这条链零 AI、零外网（SPEC 硬规则 1）。队列与正文都不经模型；模型由调用方决定，不写进库里。
 - **不手改正文。** 唯一允许你动的是 `wh point` 写的那行 `<!-- wh-point -->`；`==高亮==` 与 `{{cN::}}` 由人打，CLI 从不改它们。
-- **不把有挖空标记的笔记当成卡片。** 身份来自 `wh card` 写入的 `card` 事件。要复习就跑命令，不要自己扫正文做队列。
-- **评分前先翻牌。** `wh grade` 在 `wh review` 之后、`wh flip` 之前会失败。这是故意的。
+- **不把有挖空标记的笔记当成卡片。** 身份来自 `card` 事件。要收成卡片就跑 `wh card`（或让 `wh later` / `wh done` / `wh cut` 去写），不要自己扫正文做队列。
+- **评分前先翻牌。** `wh grade` 在出示题面之后、`wh flip` 之前会失败。这是故意的。
+- **不在阅读和评分的命令里调用模型。** 建议摘录、挖空、优先级、拆顽固卡，都在命令之外说完，再只用 `wh` 写入。
 - **不在仓库根或真实 vault 上跑写命令。** 验收用 `--root <临时目录>`，跑完删掉。
 
 ## 相关文档

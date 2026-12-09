@@ -12,15 +12,22 @@ import type { Grade, NoteId } from "./types.ts";
 export const REVLOG = "revlog.ndjson";
 export const READLOG = "readlog.ndjson";
 
-/** 读完一轮。同一 id 同一天可以有多条，重放时取最后一条。 */
+/**
+ * 读完一轮。同一 id 同一天可以有多条，每条都是一次 FSRS 更新。
+ * 阅读没有用户评分：缺省的 `grade` 在重放时按 good（ADR 0044）。
+ */
 export interface ReadEvent {
   readonly kind: "read";
   readonly at: number;
   readonly id: NoteId;
   /** 本地日期 YYYY-MM-DD。 */
   readonly day: string;
-  /** 这一轮之前的间隔天数；第一次读为 null。 */
+  /** 这一轮之前的间隔天数；第一次读为 null。不再拿来乘固定倍数。 */
   readonly intervalBefore: number | null;
+  /** 距上次阅读的天数。第一次为 0。旧流水没有这个字段时，重放按日期推。 */
+  readonly elapsed?: number;
+  /** 喂给 FSRS 的评分。新写入的阅读轮次固定是 good。 */
+  readonly grade?: Grade;
 }
 
 /** 切出一片新的切片。child 的父是 parent。 */

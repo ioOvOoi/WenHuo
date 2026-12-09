@@ -79,6 +79,17 @@ local read_one = ui.format({
   due = "2026-12-03",
 })
 check("读过的条目显示到期", read_one:find("到期", 1, true) ~= nil, read_one)
+local fresh_card = ui.format({
+  category = "card",
+  path = "c.md",
+  priority = 50,
+  due = vim.NIL,
+})
+check(
+  "新卡显示为卡片",
+  fresh_card:find("卡片", 1, true) ~= nil and fresh_card:find("新卡", 1, true) ~= nil,
+  fresh_card
+)
 
 local function wait(fn, timeout)
   local done, result, message = false, nil, nil
@@ -229,6 +240,12 @@ for _, name in ipairs({
   local exists = vim.fn.exists(":" .. name) == 2
   check(("注册了 :%s"):format(name), exists)
 end
+check(
+  "键位是大写 W",
+  vim.fn.maparg("<Leader>Wn", "n"):find("WhNext", 1, true) ~= nil
+    and vim.fn.maparg("<Leader>Wk", "n"):find("WhCard", 1, true) ~= nil
+    and vim.fn.maparg("<Leader>Wg", "n"):find("WhGrade good", 1, true) ~= nil
+)
 
 -- 9. 挖空：缓冲区遮住、翻牌、评分。无界面，不写真实库。
 local cloze_path = root .. "/乙文.md"
@@ -282,6 +299,18 @@ local card_msg = wait_notice(function()
   wh.card()
 end, "收成")
 check("WhCard 收成卡片", card_msg ~= nil, tostring(card_msg))
+ok, data, err = wait(function(cb)
+  cli.call({ "queue" }, cb)
+end)
+local saw_card = false
+if data ~= nil and data.entries ~= nil then
+  for _, entry in ipairs(data.entries) do
+    if entry.category == "card" then
+      saw_card = true
+    end
+  end
+end
+check("收成之后卡片在今日队列", ok and saw_card, err)
 
 local review_msg = wait_notice(function()
   wh.review()

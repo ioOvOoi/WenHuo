@@ -130,15 +130,17 @@ function illegalDay(event: Event): string | null {
 
 function illegalGrade(event: Event): string | null {
   if (event.kind !== "grade") return null;
+  // 流水是外部数据，评分可能不是四档之一。先当成 unknown，再判定。
+  const grade = (event as { grade?: unknown }).grade;
   if (
-    event.grade === "again" ||
-    event.grade === "hard" ||
-    event.grade === "good" ||
-    event.grade === "easy"
+    grade === "again" ||
+    grade === "hard" ||
+    grade === "good" ||
+    grade === "easy"
   ) {
     return null;
   }
-  return typeof event.grade === "string" ? event.grade : String(event.grade);
+  return typeof grade === "string" ? grade : String(grade);
 }
 
 /**

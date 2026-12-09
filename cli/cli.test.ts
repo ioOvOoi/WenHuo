@@ -784,15 +784,20 @@ test("挖空默认遮住，翻牌才看见，评分改下次出现", async () =>
   assert.equal(cut.created.length, 2);
 
   const queue = await invoke("queue", "--json");
-  const entries = JSON.parse(queue.text).entries as Array<{ path: string }>;
+  const entries = JSON.parse(queue.text).entries as Array<{
+    path: string;
+    category: string;
+  }>;
   assert.equal(
-    entries.some((entry) => entry.path.includes("卡片-")),
-    false
+    entries.some(
+      (entry) => entry.category === "card" && entry.path.includes("卡片-")
+    ),
+    true
   );
 
   const tooSoon = await invokeCaptured("grade", "good");
   assert.equal(tooSoon.code, 1);
-  assert.match(tooSoon.err, /先运行 wh review/);
+  assert.match(tooSoon.err, /先运行 wh next 或 wh review/);
 
   const first = await invoke("review", "--json");
   assert.equal(first.code, 0);
@@ -893,6 +898,88 @@ test("同一编号的两个空收成一张卡", async () => {
   const answer = JSON.parse(flip.text) as { answer: string };
   assert.equal(answer.answer.includes("甲"), true);
   assert.equal(answer.answer.includes("乙"), true);
+});
+
+test("写好挖空后 wh next 遮住答案，评分改到期日", async () => {
+  await invoke("init");
+  const secret = "拉开";
+  await writeFile(
+    join(root, "sub", "回忆.md"),
+    `间隔是 {{c1::${secret}}} 的。\n`,
+    "utf8"
+  );
+  await invoke("read", "sub/回忆.md");
+  const made = await invoke("card", "sub/回忆.md");
+  assert.match(made.text, /收成 1 张卡片/);
+  const shown = await invoke("next");
+  assert.equal(shown.code, 0);
+  assert.equal(shown.text.includes(secret), false);
+  assert.match(shown.text, /\[…\]/);
+  const answer = await invoke("flip");
+  assert.match(answer.text, new RegExp(secret));
+  const graded = JSON.parse((await invoke("grade", "good", "--json")).text) as {
+    due: string;
+    leech: boolean;
+  };
+  assert.equal(graded.leech, false);
+  assert.ok(graded.due > dayKey(Date.now()));
+  const queue = JSON.parse((await invoke("queue", "--json")).text) as {
+    entries: Array<{ path: string }>;
+  };
+  assert.equal(
+    queue.entries.some((entry) => entry.path.includes("卡片-")),
+    false
+  );
+});
+
+test("推后时把还没收的挖空收成卡片", async () => {
+  await invoke("init");
+  await writeFile(join(root, "sub", "推迟.md"), "{{c1::会排上}}。\n", "utf8");
+  await invoke("read", "sub/推迟.md");
+  const later = await invoke("later");
+  assert.equal(later.code, 0);
+  assert.match(later.text, /收成 1 张卡片/);
+  const queue = JSON.parse((await invoke("queue", "--json")).text) as {
+    entries: Array<{ category: string; path: string }>;
+  };
+  assert.equal(
+    queue.entries.some((entry) => entry.category === "card"),
+    true
+  );
+  assert.equal(
+    queue.entries.some((entry) => entry.path.includes("会排上")),
+    false
+  );
+});
+
+test("切片里的挖空在同一次切出时收成卡片", async () => {
+  await invoke("init");
+  await writeFile(
+    join(root, "sub", "带空.md"),
+    "==甲是 {{c1::藏起来}}。==\n",
+    "utf8"
+  );
+  const cut = JSON.parse(
+    (await invoke("extract", "sub/带空.md", "--json")).text
+  ) as { created: string[]; cards: string[]; dryRun: boolean };
+  assert.equal(cut.created.length, 1);
+  assert.equal(cut.cards.length, 1);
+  assert.equal(cut.dryRun, false);
+  const card = await readFile(join(root, cut.cards[0] as string), "utf8");
+  assert.match(card, /藏起来/);
+  assert.match(card, /wh-kind: card/);
+});
+
+test("阅读流水把这一轮记成 good", async () => {
+  await invoke("init");
+  await invoke("read", "sub/某文.md");
+  const log = await readFile(join(root, ".WenHuo", "readlog.ndjson"), "utf8");
+  const events = parseNdjson<Event>(log, "readlog.ndjson");
+  const read = events.find((event) => event.kind === "read");
+  assert.ok(read && read.kind === "read");
+  if (read.kind !== "read") return;
+  assert.equal(read.grade, "good");
+  assert.equal(read.elapsed, 0);
 });
 
 function shift(day: string, days: number): string {

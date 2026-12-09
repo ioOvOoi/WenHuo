@@ -24,14 +24,15 @@ import {
 import { idLine, splitLines, splitNote, writeId } from "../core/frontmatter.ts";
 import type { Event } from "../core/journal.ts";
 import { buildQueue, type QueueEntry } from "../core/queue.ts";
-import { readTopic } from "../core/schedule.ts";
+import { READ_GRADE, readTopic } from "../core/schedule.ts";
 import { childrenOf, validateTree } from "../core/tree.ts";
 import {
-  DEFAULT_A_FACTOR,
   DEFAULT_QUOTA,
+  LEECH_LAPSES,
   initialState,
   kindOf,
   type CardCut,
+  type CardState,
   type FlipFace,
   type Grade,
   type GradeResult,
@@ -149,7 +150,7 @@ export async function commandQueue(
   }
 
   heading(
-    `今日队列 ${day}　文章 ${DEFAULT_QUOTA.article} / 切片 ${DEFAULT_QUOTA.slice} / 总量 ${DEFAULT_QUOTA.total}`
+    `今日队列 ${day}　文章 ${DEFAULT_QUOTA.article} / 切片 ${DEFAULT_QUOTA.slice} / 卡片 ${DEFAULT_QUOTA.card} / 总量 ${DEFAULT_QUOTA.total}`
   );
   if (fresh.size > 0) out(`今天才切的 ${fresh.size} 片，明天才入队。`);
   if (entries.length === 0) {
@@ -157,20 +158,27 @@ export async function commandQueue(
   } else {
     columns(
       entries.map((entry) => {
-        const kind = entry.category === "article" ? "文章" : "切片";
-        const due = entry.due === null ? "未读" : `到期 ${entry.due}`;
+        const kind =
+          entry.category === "article"
+            ? "文章"
+            : entry.category === "card"
+              ? "卡片"
+              : "切片";
+        const due =
+          entry.due === null
+            ? entry.category === "card"
+              ? "新卡"
+              : "未读"
+            : `到期 ${entry.due}`;
         return [
           `${kind}  ${entry.path}`,
           `P${entry.priority}  ${due}`,
         ] as const;
       })
     );
-    const deferred = result.deferred.article + result.deferred.slice;
+    const deferred =
+      result.deferred.article + result.deferred.slice + result.deferred.card;
     if (deferred > 0) out(`\n另有 ${deferred} 条超出上限，顺延。`);
-  }
-  const due = dueCards(library.projection.cards, library.notes, day);
-  if (due.length > 0) {
-    out(`另有 ${due.length} 张卡片到期。wh review 复习。`);
   }
   return 0;
 }
@@ -234,6 +242,13 @@ export async function commandDoctor(
     }
   }
 
+  const leeches = [...library.projection.cards.values()]
+    .filter((card) => card.leech && !card.retired)
+    .map((card) => {
+      const note = library.notes.find((item) => item.id === card.id);
+      return note?.path ?? card.id;
+    });
+
   const unclaimed = library.notes.filter((note) => note.id === null).length;
   const articles = [...library.projection.states.values()].filter(
     (s) => kindOf(s) === "article"
@@ -249,6 +264,7 @@ export async function commandDoctor(
       articles,
       slices,
       cards: cardCount,
+      leeches,
       findings,
     });
     return findings.length === 0 ? 0 : 1;
@@ -263,6 +279,10 @@ export async function commandDoctor(
     ["切片", String(slices)],
     ["卡片", String(cardCount)],
   ]);
+  if (leeches.length > 0) {
+    out(`\n顽固卡 ${leeches.length} 张（连续三次遗忘，只是提示）：`);
+    for (const path of leeches) out(`  ${path}`);
+  }
   if (findings.length === 0) {
     out("\n没有发现问题。");
     return 0;
@@ -292,21 +312,21 @@ async function readOnce(
 ): Promise<void> {
   const id = await ensureId(root, library, note);
   if (library.projection.cards.has(id)) {
-    throw new CliError("这是卡片，不记阅读轮次。用 wh review 复习。");
+    throw new CliError(
+      "这是卡片，不记阅读轮次。用 wh next 或 wh review 复习。"
+    );
   }
   const state = library.projection.states.get(id) ?? initialState(id);
   const day = today();
-  const { state: next, intervalBefore } = readTopic(
-    state,
-    day,
-    DEFAULT_A_FACTOR
-  );
+  const { state: next, intervalBefore, elapsed } = readTopic(state, day);
   await appendEvent(root, {
     kind: "read",
-    at: Date.now(),
+    at: stamp(library),
     id,
     day,
     intervalBefore,
+    elapsed,
+    grade: READ_GRADE,
   });
 
   if (isJson()) {
@@ -363,13 +383,17 @@ async function queueFor(
 ): Promise<{
   entries: readonly QueueEntry[];
   fresh: Set<NoteId>;
-  deferred: { article: number; slice: number };
+  deferred: { article: number; slice: number; card: number };
 }> {
   const day = today();
   const readToday = await readTodayIds(root, day);
   const fresh = new Set<NoteId>();
   for (const [id, bornDay] of library.projection.born) {
     if (bornDay === day) fresh.add(id);
+  }
+  const shownToday = new Set<NoteId>();
+  for (const event of library.events) {
+    if (event.kind === "show" && event.day === day) shownToday.add(event.id);
   }
   const built = buildQueue({
     notes: library.notes,
@@ -379,6 +403,8 @@ async function queueFor(
     readToday,
     fresh,
     skip: new Set(library.projection.cards.keys()),
+    cards: library.projection.cards,
+    shownToday,
   });
   return { entries: built.entries, deferred: built.deferred, fresh };
 }
@@ -395,6 +421,12 @@ export async function commandNext(
   if (!head) throw new CliError("今天没有该读的了。");
   const note = library.notes.find((candidate) => candidate.path === head.path);
   if (!note) throw new CliError(`队列里的笔记不见了：${head.path}`);
+  if (head.category === "card") {
+    const card = note.id ? library.projection.cards.get(note.id) : undefined;
+    if (!card) throw new CliError(`队列里的卡片不见了：${head.path}`);
+    await presentCard(root, library, note, card, "next");
+    return 0;
+  }
   await readOnce(root, library, note);
   return 0;
 }
@@ -425,7 +457,7 @@ export async function commandCut(
   return commandExtract(cwd, note.path, { root });
 }
 
-/** `wh done`：了结刚读那篇。 */
+/** `wh done`：了结刚读那篇。这篇里还没收的挖空先收成卡片。 */
 export async function commandDone(
   cwd: string,
   flags: { root?: string } = {}
@@ -433,7 +465,16 @@ export async function commandDone(
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const note = currentNote(library);
-  return commandRetire(cwd, note.path, { root });
+  const id = note.id;
+  if (id === null) throw new CliError(`这篇还没有 id：${note.path}`);
+  const collected = await writeClozeCards(
+    root,
+    library,
+    { id, body: note.body, path: note.path },
+    stamp(library),
+    allIds(library)
+  );
+  return commandRetire(cwd, note.path, { root, at: collected.nextAt });
 }
 
 /** `wh later [n]`：把刚读那篇推到 n 天后（默认 1）。不记欠账。 */
@@ -450,9 +491,17 @@ export async function commandLater(
   const id = note.id;
   if (id === null) throw new CliError(`这篇还没有 id：${note.path}`);
   const rounded = Math.round(days);
+  const taken = allIds(library);
+  const collected = await writeClozeCards(
+    root,
+    library,
+    { id, body: note.body, path: note.path },
+    stamp(library),
+    taken
+  );
   await appendEvent(root, {
     kind: "postpone",
-    at: Date.now(),
+    at: collected.nextAt,
     id,
     days: rounded,
   });
@@ -461,6 +510,9 @@ export async function commandLater(
   if (isJson()) {
     emitJson({ id, path: note.path, days: rounded, due });
     return 0;
+  }
+  if (collected.created.length > 0) {
+    out(`收成 ${collected.created.length} 张卡片。下次 wh next 会先遮住答案。`);
   }
   out(
     `已推后 ${rounded} 天：${note.path}${due === null ? "" : `　下次 ${due}`}`
@@ -616,13 +668,17 @@ async function asDirectory(
 export async function commandRetire(
   cwd: string,
   target: string,
-  flags: { root?: string } = {}
+  flags: { root?: string; at?: number } = {}
 ): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const note = findNote(library, target);
   const id = await ensureId(root, library, note);
-  await appendEvent(root, { kind: "retire", at: Date.now(), id });
+  await appendEvent(root, {
+    kind: "retire",
+    at: flags.at ?? stamp(library),
+    id,
+  });
   const state = library.projection.states.get(id);
   const kids = state ? childrenOf(library.projection.states, id) : [];
   if (isJson()) {
@@ -694,6 +750,7 @@ export async function commandExtract(
       emitJson({
         parent: parentId,
         created: [],
+        cards: [],
         skipped: highlights.length,
         dryRun: false,
       });
@@ -704,7 +761,9 @@ export async function commandExtract(
   const stem = basename(note.path, extname(note.path));
   const relativeFolder = join(dirname(note.path), stem);
   const created: string[] = [];
+  const cards: string[] = [];
   const taken = allIds(library);
+  let at = stamp(library);
 
   for (const mark of chosen) {
     const id = newId(taken);
@@ -713,22 +772,44 @@ export async function commandExtract(
     const quoted = normalizeQuoted(mark.text);
     const text = `---\n${idLine(id)}\n---\n\n${quoted}\n\n来源：[[${stem}]]\n`;
     created.push(relative);
-    if (flags.dryRun) continue;
+    if (flags.dryRun) {
+      const planned = await writeClozeCards(
+        root,
+        library,
+        { id, body: quoted, path: relative },
+        at,
+        taken,
+        { dryRun: true }
+      );
+      cards.push(...planned.created);
+      continue;
+    }
     if (parentId === null) throw new CliError(`这篇还没有 id：${note.path}`);
     await mkdir(join(root, relativeFolder), { recursive: true });
     await writeFile(join(root, relative), text, "utf8");
     await appendEvent(root, {
       kind: "extract",
-      at: Date.now(),
+      at,
       parent: parentId,
       child: id,
     });
+    at += 1;
+    const written = await writeClozeCards(
+      root,
+      library,
+      { id, body: quoted, path: relative },
+      at,
+      taken
+    );
+    at = written.nextAt;
+    cards.push(...written.created);
   }
 
   if (isJson()) {
     emitJson({
       parent: parentId,
       created,
+      cards,
       skipped: highlights.length - chosen.length,
       dryRun: flags.dryRun ?? false,
     });
@@ -740,6 +821,14 @@ export async function commandExtract(
     out(`切了 ${created.length} 片：`);
   }
   for (const path of created) out(`  ${path}`);
+  if (cards.length > 0) {
+    out(
+      flags.dryRun
+        ? `其中 ${cards.length} 张卡片（未写入）：`
+        : `同时收成 ${cards.length} 张卡片：`
+    );
+    for (const path of cards) out(`  ${path}`);
+  }
   const skipped = highlights.length - chosen.length;
   if (skipped > 0) out(`跳过 ${skipped} 处已切过的。`);
   return 0;
@@ -801,9 +890,93 @@ function lastFlip(library: LoadedLibrary): { id: NoteId; at: number } | null {
   return found;
 }
 
+interface ClozeSource {
+  readonly id: NoteId;
+  readonly body: string;
+  readonly path: string;
+}
+
+/** 这篇自己的挖空，以及直接子条目上已经收成卡片的编号。 */
+function coveredClozes(library: LoadedLibrary, parentId: NoteId): Set<string> {
+  const parents = new Set<NoteId>([parentId]);
+  for (const child of childrenOf(library.projection.states, parentId)) {
+    parents.add(child.id);
+  }
+  const have = new Set<string>();
+  for (const card of library.projection.cards.values()) {
+    if (parents.has(card.parent)) have.add(card.cloze);
+  }
+  return have;
+}
+
+/**
+ * 把一篇正文里还没收过的挖空写成卡片。
+ * 身份是这里追加的 card 事件。dryRun 只计划路径。
+ */
+async function writeClozeCards(
+  root: string,
+  library: LoadedLibrary,
+  source: ClozeSource,
+  at: number,
+  taken: Set<NoteId>,
+  options: { dryRun?: boolean } = {}
+): Promise<{ created: string[]; skipped: number; nextAt: number }> {
+  if (library.projection.cards.has(source.id)) {
+    return { created: [], skipped: 0, nextAt: at };
+  }
+  let numbers: string[];
+  try {
+    numbers = clozeNumbers(source.body);
+  } catch (error) {
+    if (error instanceof MarkerError) throw new CliError(error.message);
+    throw error;
+  }
+  const have = coveredClozes(library, source.id);
+  const pending = numbers.filter((marker) => !have.has(marker));
+  const skipped = numbers.length - pending.length;
+  if (pending.length === 0) return { created: [], skipped, nextAt: at };
+
+  const stem = basename(source.path, extname(source.path));
+  const relativeFolder = join(dirname(source.path), stem);
+  const created: string[] = [];
+  if (!options.dryRun) {
+    await mkdir(join(root, relativeFolder), { recursive: true });
+  }
+  let cursor = at;
+  for (const marker of pending) {
+    const id = newId(taken);
+    taken.add(id);
+    let passage: string;
+    try {
+      passage = passageForCloze(source.body, marker);
+    } catch (error) {
+      if (error instanceof MarkerError) throw new CliError(error.message);
+      throw error;
+    }
+    const relative = join(relativeFolder, `卡片-${marker}-${id}.md`).replace(
+      /\\/g,
+      "/"
+    );
+    created.push(relative);
+    if (options.dryRun) continue;
+    const text = `---\n${idLine(id)}\nwh-kind: card\n---\n\n${passage}\n\n来源：[[${stem}]]\n`;
+    await writeFile(join(root, relative), text, "utf8");
+    await appendEvent(root, {
+      kind: "card",
+      at: cursor,
+      parent: source.id,
+      child: id,
+      cloze: marker,
+    });
+    cursor += 1;
+  }
+  return { created, skipped, nextAt: options.dryRun ? at : cursor };
+}
+
 /**
  * 把当前这篇里人已经写好的挖空收成卡片。
  * 每个编号一张，同一编号的多个空合成一张。不扫描别的笔记。
+ * 这是从「写好挖空」到「按记忆间隔再出现」的那一个动作。
  */
 export async function commandCard(
   cwd: string,
@@ -832,77 +1005,49 @@ export async function commandCard(
     );
   }
 
-  const have = new Set<string>();
-  for (const card of library.projection.cards.values()) {
-    if (card.parent === parentId) have.add(card.cloze);
-  }
-  const pending = numbers.filter((marker) => !have.has(marker));
-  const skipped = numbers.length - pending.length;
-  if (pending.length === 0) {
-    const payload: CardCut = { parent: parentId, created: [], skipped };
-    if (isJson()) emitJson(payload);
-    else out("这些挖空都已经是卡片了。");
-    return 0;
-  }
-
-  const stem = basename(note.path, extname(note.path));
-  const relativeFolder = join(dirname(note.path), stem);
-  const created: string[] = [];
-  const taken = allIds(library);
-  let at = stamp(library);
-  await mkdir(join(root, relativeFolder), { recursive: true });
-
-  for (const marker of pending) {
-    const id = newId(taken);
-    taken.add(id);
-    let passage: string;
-    try {
-      passage = passageForCloze(note.body, marker);
-    } catch (error) {
-      if (error instanceof MarkerError) throw new CliError(error.message);
-      throw error;
-    }
-    const relative = join(relativeFolder, `卡片-${marker}-${id}.md`).replace(
-      /\\/g,
-      "/"
-    );
-    const text = `---\n${idLine(id)}\nwh-kind: card\n---\n\n${passage}\n\n来源：[[${stem}]]\n`;
-    await writeFile(join(root, relative), text, "utf8");
-    await appendEvent(root, {
-      kind: "card",
-      at,
-      parent: parentId,
-      child: id,
-      cloze: marker,
-    });
-    at += 1;
-    created.push(relative);
-  }
-
-  const payload: CardCut = { parent: parentId, created, skipped };
+  const written = await writeClozeCards(
+    root,
+    library,
+    { id: parentId, body: note.body, path: note.path },
+    stamp(library),
+    allIds(library)
+  );
+  const payload: CardCut = {
+    parent: parentId,
+    created: written.created,
+    skipped: written.skipped,
+  };
   if (isJson()) {
     emitJson(payload);
     return 0;
   }
-  out(`收成 ${created.length} 张卡片：`);
-  for (const path of created) out(`  ${path}`);
-  if (skipped > 0) out(`跳过 ${skipped} 个已经有的挖空。`);
-  out("用 wh review 复习。题面先遮住答案。");
+  if (written.created.length === 0) {
+    out("这些挖空都已经是卡片了。");
+    return 0;
+  }
+  out(`收成 ${written.created.length} 张卡片：`);
+  for (const path of written.created) out(`  ${path}`);
+  if (written.skipped > 0) out(`跳过 ${written.skipped} 个已经有的挖空。`);
+  out("下次 wh next 会先遮住答案。先 wh flip，再 wh grade。");
   return 0;
 }
 
-/** 出示一张到期卡片的题面。不改到期日。答案不出现在输出里。 */
-export async function commandReview(
-  cwd: string,
-  flags: { root?: string } = {}
-): Promise<number> {
-  const root = flags.root ? flags.root : await requireRoot(cwd);
-  const library = await loadLibrary(root);
-  const day = today();
-  const due = dueCards(library.projection.cards, library.notes, day);
-  const head = due[0];
-  if (!head) throw new CliError("今天没有该复习的卡片。");
-  const note = noteById(library, head.card.id);
+function shownToday(library: LoadedLibrary, day: string): Set<NoteId> {
+  const ids = new Set<NoteId>();
+  for (const event of library.events) {
+    if (event.kind === "show" && event.day === day) ids.add(event.id);
+  }
+  return ids;
+}
+
+/** 出示一张卡片的题面。next 与 review 共用，都不改到期日。 */
+async function presentCard(
+  root: string,
+  library: LoadedLibrary,
+  note: Note,
+  card: CardState,
+  shape: "next" | "review"
+): Promise<void> {
   let prompt: string;
   try {
     prompt = concealClozes(note.body);
@@ -910,37 +1055,85 @@ export async function commandReview(
     if (error instanceof MarkerError) throw new CliError(error.message);
     throw error;
   }
+  const day = today();
   await appendEvent(root, {
     kind: "show",
     at: stamp(library),
-    id: head.card.id,
+    id: card.id,
     day,
   });
-  const face: ReviewFace = {
-    id: head.card.id,
-    path: note.path,
-    cloze: head.card.cloze,
-    due: head.card.due,
-    reps: head.card.reps,
-    intervalDays: head.card.intervalDays,
-    prompt,
-    revealed: false,
-  };
-  if (isJson()) {
+  if (shape === "next") {
+    if (isJson()) {
+      emitJson({
+        id: card.id,
+        path: note.path,
+        day,
+        reps: card.reps,
+        due: card.due,
+        intervalDays: card.intervalDays,
+      });
+      return;
+    }
+  } else if (isJson()) {
+    const face: ReviewFace = {
+      id: card.id,
+      path: note.path,
+      cloze: card.cloze,
+      due: card.due,
+      reps: card.reps,
+      intervalDays: card.intervalDays,
+      prompt,
+      revealed: false,
+      leech: card.leech,
+    };
     emitJson(face);
-    return 0;
+    return;
   }
   const when =
-    head.card.reps === 0
-      ? "新卡"
-      : `第 ${head.card.reps} 次，到期 ${head.card.due ?? day}`;
-  out(`# 复习 ${note.path}　${head.card.cloze}　${when}`);
+    card.reps === 0 ? "新卡" : `第 ${card.reps} 次，到期 ${card.due ?? day}`;
+  out(`# 复习 ${note.path}　${card.cloze}　${when}`);
   out("（答案已遮住。先 wh flip，再 wh grade again、hard、good 或 easy。）");
+  if (card.leech) out("这张是顽固卡。评完之后把它拆小，不要原样再背。");
   const shown = renderBody(prompt, {
     width: terminalWidth(),
     color: useColor(process.stdout),
   });
   if (shown !== "") raw(`${shown}\n`);
+}
+
+/** 出示一张到期卡片的题面。不改到期日。答案不出现在输出里。 */
+export async function commandReview(
+  cwd: string,
+  target?: string,
+  flags: { root?: string } = {}
+): Promise<number> {
+  const root = flags.root ? flags.root : await requireRoot(cwd);
+  const library = await loadLibrary(root);
+  const day = today();
+  const seen = shownToday(library, day);
+  let card: CardState | undefined;
+  let note: Note | undefined;
+  if (target !== undefined) {
+    note = findNote(library, target);
+    card = note.id ? library.projection.cards.get(note.id) : undefined;
+    if (!card) throw new CliError("这不是卡片。");
+    if (card.retired) throw new CliError("这张卡片已经了结。");
+    if (card.due !== null && card.due > day) {
+      throw new CliError("这张卡片还没到期。");
+    }
+    if (seen.has(card.id)) {
+      throw new CliError("这张今天已经出示过。先 wh flip 再评分。");
+    }
+  } else {
+    const due = dueCards(library.projection.cards, library.notes, day).filter(
+      (item) => !seen.has(item.card.id)
+    );
+    const head = due[0];
+    if (!head) throw new CliError("今天没有该复习的卡片。");
+    card = head.card;
+    note = noteById(library, card.id);
+  }
+  await presentCard(root, library, note, card, "review");
   return 0;
 }
 
@@ -1007,7 +1200,9 @@ export async function commandGrade(
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const show = lastShow(library);
-  if (show === null) throw new CliError("先运行 wh review，看过题面再评分。");
+  if (show === null) {
+    throw new CliError("先运行 wh next 或 wh review，看过题面再评分。");
+  }
   const flip = lastFlip(library);
   if (flip === null || flip.id !== show.id || flip.at < show.at) {
     throw new CliError("先 wh flip 揭开答案，再评分。");
@@ -1031,6 +1226,8 @@ export async function commandGrade(
   const memory = nextMemory(prev, elapsed, rating);
   const intervalDays = nextIntervalDays(memory);
   const due = addDays(day, intervalDays);
+  const lapses = rating === "again" ? card.lapses + 1 : 0;
+  const leech = lapses >= LEECH_LAPSES;
   await appendEvent(root, {
     kind: "grade",
     at: stamp(library),
@@ -1046,12 +1243,14 @@ export async function commandGrade(
     intervalDays,
     reps: card.reps + 1,
     elapsed,
+    leech,
   };
   if (isJson()) {
     emitJson(result);
     return 0;
   }
   out(`已评分 ${rating}：${note.path}　下次 ${due}（${intervalDays} 天后）`);
+  if (leech) out("这张已经连续三次遗忘，是顽固卡。把它拆小，不要原样再背。");
   return 0;
 }
 

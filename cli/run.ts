@@ -27,14 +27,14 @@ const HELP = `文火 wh —— 把一本 Markdown 库变成一条可读完的队
 
 一天怎么过：
   wh                                看今日队列
-  wh next                           读队列第一条（不用打路径）
+  wh next                           下一条：文章按 FSRS 读，到期卡片先遮住答案
   wh cut                            把刚读那篇里的 ==高亮== 切成切片
   wh later [天数]                   把刚读那篇推迟（默认 1 天）
   wh done                           了结刚读那篇
 
 挖空与复习：
-  wh card [笔记]                    把这篇里的 {{cN::答案}} 收成卡片
-  wh review                         出示一张到期卡片，答案先遮住
+  wh card [笔记]                    把这篇里的 {{cN::答案}} 收成卡片（一个动作）
+  wh review [笔记]                  出示一张到期卡片，答案先遮住
   wh flip                           揭开刚读或刚复习的那篇的答案
   wh grade <again|hard|good|easy>   给刚揭开的卡片打分
 
@@ -176,7 +176,8 @@ export const DISPATCH: Record<string, CommandHandler> = {
     commandRetire(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed)),
   card: (cwd, parsed) =>
     commandCard(cwd, parsed.positional[0], rootOptions(parsed)),
-  review: (cwd, parsed) => commandReview(cwd, rootOptions(parsed)),
+  review: (cwd, parsed) =>
+    commandReview(cwd, parsed.positional[0], rootOptions(parsed)),
   flip: (cwd, parsed) => commandFlip(cwd, rootOptions(parsed)),
   grade: (cwd, parsed) =>
     commandGrade(

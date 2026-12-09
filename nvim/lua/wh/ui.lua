@@ -16,8 +16,17 @@ end
 --- 一行长什么样。due 可能是 JSON null（还没读过），vim.json 解出来是 vim.NIL，
 --- 不是 nil，所以不能用 `or` 兜。
 function M.format(entry)
-  local kind = entry.category == "article" and "文章" or "切片"
-  local due = type(entry.due) == "string" and ("到期 " .. entry.due) or "未读"
+  local kind = entry.category == "article" and "文章"
+    or entry.category == "card" and "卡片"
+    or "切片"
+  local due
+  if type(entry.due) == "string" then
+    due = "到期 " .. entry.due
+  elseif entry.category == "card" then
+    due = "新卡"
+  else
+    due = "未读"
+  end
   return ("%s  %s  P%d  %s"):format(kind, entry.path, entry.priority, due)
 end
 

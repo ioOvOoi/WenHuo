@@ -3,13 +3,15 @@ import test from "node:test";
 import { addDays, dayKey } from "./day.ts";
 import { nextIntervalDays, nextMemory } from "./fsrs.ts";
 import type { Event } from "./journal.ts";
-import { nextInterval, projectTopics } from "./project.ts";
+import { projectTopics } from "./project.ts";
 
 function at(n: number): number {
   return 1_700_000_000_000 + n * 1000;
 }
 
-test("读一轮算到期日", () => {
+test("读一轮按 FSRS 的 good 算到期日", () => {
+  const memory = nextMemory(null, 0, "good");
+  const interval = nextIntervalDays(memory);
   const { states } = projectTopics([
     {
       kind: "read",
@@ -17,16 +19,23 @@ test("读一轮算到期日", () => {
       id: "a",
       day: "2026-01-10",
       intervalBefore: null,
+      elapsed: 0,
+      grade: "good",
     },
   ]);
   const state = states.get("a");
   assert.equal(state?.reps, 1);
   assert.equal(state?.last, "2026-01-10");
-  assert.equal(state?.intervalDays, 2);
-  assert.equal(state?.due, "2026-01-12");
+  assert.equal(state?.intervalDays, interval);
+  assert.equal(state?.due, addDays("2026-01-10", interval));
+  assert.equal(state?.stability, memory.stability);
 });
 
-test("间隔逐轮翻倍", () => {
+test("旧的 read 事件没有 grade 时仍按 good 重放", () => {
+  const memory = nextMemory(null, 0, "good");
+  const interval = nextIntervalDays(memory);
+  const day2 = addDays("2026-01-10", interval);
+  const second = nextMemory(memory, interval, "good");
   const events: Event[] = [
     {
       kind: "read",
@@ -35,13 +44,18 @@ test("间隔逐轮翻倍", () => {
       day: "2026-01-10",
       intervalBefore: null,
     },
-    { kind: "read", at: at(2), id: "a", day: "2026-01-12", intervalBefore: 2 },
-    { kind: "read", at: at(3), id: "a", day: "2026-01-16", intervalBefore: 4 },
+    {
+      kind: "read",
+      at: at(2),
+      id: "a",
+      day: day2,
+      intervalBefore: interval,
+    },
   ];
   const state = projectTopics(events).states.get("a");
-  assert.equal(state?.reps, 3);
-  assert.equal(state?.intervalDays, 8);
-  assert.equal(state?.due, "2026-01-24");
+  assert.equal(state?.reps, 2);
+  assert.equal(state?.intervalDays, nextIntervalDays(second));
+  assert.equal(state?.due, addDays(day2, nextIntervalDays(second)));
 });
 
 test("优先级取最后一条，并夹在 0 到 100", () => {
@@ -67,7 +81,9 @@ test("了结之后 retired 为真", () => {
   assert.equal(states.get("a")?.retired, true);
 });
 
-test("推迟把到期日往后挪，不记欠账", () => {
+test("推迟把到期日往后挪，不改 FSRS 记忆", () => {
+  const memory = nextMemory(null, 0, "good");
+  const interval = nextIntervalDays(memory);
   const { states } = projectTopics([
     {
       kind: "read",
@@ -75,13 +91,16 @@ test("推迟把到期日往后挪，不记欠账", () => {
       id: "a",
       day: "2026-01-10",
       intervalBefore: null,
+      elapsed: 0,
+      grade: "good",
     },
     { kind: "postpone", at: at(2), id: "a", days: 3 },
   ]);
   const state = states.get("a");
-  assert.equal(state?.due, "2026-01-15");
-  assert.equal(state?.intervalDays, 5);
+  assert.equal(state?.due, addDays(addDays("2026-01-10", interval), 3));
+  assert.equal(state?.intervalDays, interval + 3);
   assert.equal(state?.reps, 1);
+  assert.equal(state?.stability, memory.stability);
 });
 
 test("还没到期就推后，从今天算起", () => {
@@ -234,12 +253,32 @@ test("重放结果与事件顺序无关，只与最后一条有关", () => {
   assert.equal(projectTopics(events).states.get("a")?.priority, 20);
 });
 
-test("nextInterval 最少一天", () => {
-  assert.equal(nextInterval(null, 2.0), 2);
-  assert.equal(nextInterval(4, 2.0), 8);
-  assert.equal(nextInterval(1, 0.1), 1);
-  assert.equal(nextInterval(0, 2.0), 2);
-  assert.equal(nextInterval(null, Number.POSITIVE_INFINITY), 1);
+test("连续三次 again 成为顽固卡，一次 good 把连续计数归零", () => {
+  const events: Event[] = [
+    { kind: "card", at: at(1), parent: "p", child: "c", cloze: "c1" },
+    { kind: "grade", at: at(2), id: "c", grade: "again", elapsed: 0 },
+    { kind: "grade", at: at(3), id: "c", grade: "again", elapsed: 0 },
+  ];
+  assert.equal(projectTopics(events).cards.get("c")?.leech, false);
+  assert.equal(projectTopics(events).cards.get("c")?.lapses, 2);
+  events.push({
+    kind: "grade",
+    at: at(4),
+    id: "c",
+    grade: "again",
+    elapsed: 0,
+  });
+  assert.equal(projectTopics(events).cards.get("c")?.leech, true);
+  events.push({
+    kind: "grade",
+    at: at(5),
+    id: "c",
+    grade: "good",
+    elapsed: 1,
+  });
+  const cleared = projectTopics(events).cards.get("c");
+  assert.equal(cleared?.lapses, 0);
+  assert.equal(cleared?.leech, false);
 });
 
 test("没有事件的 id 不会出现在状态表里", () => {

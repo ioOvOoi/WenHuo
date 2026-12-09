@@ -4,6 +4,7 @@ import { buildQueue } from "./queue.ts";
 import {
   DEFAULT_QUOTA,
   initialState,
+  type CardState,
   type Note,
   type Quota,
   type TopicState,
@@ -27,6 +28,26 @@ function quota(patch: Partial<Quota> = {}): Quota {
   return { ...DEFAULT_QUOTA, ...patch };
 }
 
+function card(id: string, patch: Partial<CardState> = {}): CardState {
+  return {
+    id,
+    parent: "p",
+    cloze: "c1",
+    priority: 50,
+    retired: false,
+    due: null,
+    reps: 0,
+    intervalDays: null,
+    last: null,
+    stability: null,
+    stabilityFast: null,
+    difficulty: null,
+    lapses: 0,
+    leech: false,
+    ...patch,
+  };
+}
+
 interface Args {
   readonly notes: readonly Note[];
   readonly states?: Map<string, TopicState>;
@@ -34,6 +55,8 @@ interface Args {
   readonly readToday?: Set<string>;
   readonly fresh?: Set<string>;
   readonly skip?: Set<string>;
+  readonly cards?: Map<string, CardState>;
+  readonly shownToday?: Set<string>;
 }
 
 function paths(input: Args): string[] {
@@ -45,6 +68,8 @@ function paths(input: Args): string[] {
     ...(input.readToday ? { readToday: input.readToday } : {}),
     ...(input.fresh ? { fresh: input.fresh } : {}),
     ...(input.skip ? { skip: input.skip } : {}),
+    ...(input.cards ? { cards: input.cards } : {}),
+    ...(input.shownToday ? { shownToday: input.shownToday } : {}),
   }).entries.map((entry) => entry.path);
 }
 
@@ -183,12 +208,35 @@ test("今天才切的切片不出现在今天队列", () => {
   );
 });
 
-test("卡片不进阅读队列", () => {
+test("到期卡片排在主题前面，未到期与今天已出示的不出现", () => {
+  const notes = [note("art.md", "art"), note("卡片.md", "card")];
+  const due = buildQueue({
+    notes,
+    states: states(st("art", { priority: 0 }), st("card", { parent: "art" })),
+    cards: new Map([["card", card("card", { priority: 90 })]]),
+    today: TODAY,
+    quota: quota(),
+  });
+  assert.deepEqual(
+    due.entries.map((entry) => entry.path),
+    ["卡片.md", "art.md"]
+  );
+  assert.equal(due.entries[0]?.category, "card");
+
   assert.deepEqual(
     paths({
-      notes: [note("art.md", "art"), note("卡片-c1.md", "card")],
+      notes,
       states: states(st("art"), st("card", { parent: "art" })),
-      skip: new Set(["card"]),
+      cards: new Map([["card", card("card", { due: "2026-02-01" })]]),
+    }),
+    ["art.md"]
+  );
+  assert.deepEqual(
+    paths({
+      notes,
+      states: states(st("art")),
+      cards: new Map([["card", card("card")]]),
+      shownToday: new Set(["card"]),
     }),
     ["art.md"]
   );
