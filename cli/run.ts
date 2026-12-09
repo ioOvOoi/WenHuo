@@ -44,7 +44,7 @@ const HELP = `文火 wh —— 把一本 Markdown 库变成一条可读完的队
   --json        机器读的输出，字段名与 core 类型同名
   --root <目录> 指定库根，默认从当前目录向上找
   --one         extract 只切第一处还没切过的高亮
-  --dry-run     extract 只报将要切什么，不写文件
+  --dry-run     extract 只报将要切什么，不写盘、不认领
   --yes         priority 的目录形式真写入
 `;
 

@@ -608,7 +608,10 @@ export async function commandExtract(
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const note = findNote(library, target);
-  const parentId = await ensureId(root, library, note);
+  // --dry-run 只报不写（ADR 0031）：不认领、不写 wh id、不建切片、不记流水。
+  // 真正要写时才认领，与「写命令碰到就地认领」一致。
+  let parentId: NoteId | null = note.id;
+  if (!flags.dryRun) parentId = await ensureId(root, library, note);
 
   const highlights = parseHighlights(note.body);
   if (highlights.length === 0) {
@@ -618,12 +621,15 @@ export async function commandExtract(
   }
 
   // 已经切过的：任何子切片正文里已经逐字包含它。
+  // 还没认领就没有子切片。
   const existing = new Set<string>();
-  for (const child of childrenOf(library.projection.states, parentId)) {
-    const childNote = library.notes.find(
-      (candidate) => candidate.id === child.id
-    );
-    if (childNote) existing.add(childNote.body);
+  if (parentId !== null) {
+    for (const child of childrenOf(library.projection.states, parentId)) {
+      const childNote = library.notes.find(
+        (candidate) => candidate.id === child.id
+      );
+      if (childNote) existing.add(childNote.body);
+    }
   }
   const pending = highlights.filter((mark) => {
     const quoted = normalizeQuoted(mark.text);
@@ -657,6 +663,7 @@ export async function commandExtract(
     const text = `---\n${idLine(id)}\n---\n\n${quoted}\n\n来源：[[${stem}]]\n`;
     created.push(relative);
     if (flags.dryRun) continue;
+    if (parentId === null) throw new CliError(`这篇还没有 id：${note.path}`);
     await mkdir(join(root, relativeFolder), { recursive: true });
     await writeFile(join(root, relative), text, "utf8");
     await appendEvent(root, {
