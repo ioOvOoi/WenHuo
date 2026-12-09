@@ -73,8 +73,8 @@ export const JSON_FIELDS = {
   cut: ["created", "dryRun", "parent", "skipped"],
   priority: ["id", "priority"],
   priorityDirectory: ["directory", "notes", "priority", "written"],
-  retire: ["children", "id", "retired"],
-  done: ["children", "id", "retired"],
+  retire: ["children", "id", "path", "retired"],
+  done: ["children", "id", "path", "retired"],
 } as const satisfies Record<
   (typeof COMMANDS)[number] | "finding" | "priorityDirectory",
   readonly string[]
@@ -111,7 +111,11 @@ coreName<
     : false
 >(true);
 coreName<
-  "id" | "retired" extends (typeof JSON_FIELDS.retire)[number] ? true : false
+  "id" | "path" | "retired" extends (typeof JSON_FIELDS.retire)[number]
+    ? "path" extends keyof Note
+      ? true
+      : false
+    : false
 >(true);
 
 /** `later --json` 的键。`due` 是推后之后的到期日。 */

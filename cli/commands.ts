@@ -580,7 +580,12 @@ export async function commandRetire(
   const state = library.projection.states.get(id);
   const kids = state ? childrenOf(library.projection.states, id) : [];
   if (isJson()) {
-    emitJson({ id, retired: true, children: kids.map((k) => k.id) });
+    emitJson({
+      id,
+      path: note.path,
+      retired: true,
+      children: kids.map((k) => k.id),
+    });
   } else {
     out(`已了结：${note.path}`);
     if (kids.length > 0)

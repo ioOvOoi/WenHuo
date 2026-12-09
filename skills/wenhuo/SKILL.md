@@ -109,7 +109,7 @@ wh queue --json
 | `point`            | `line` `path`                                             |
 | `priority`（单篇） | `id` `priority`                                           |
 | `priority`（目录） | `directory` `priority` `notes` `written`                  |
-| `done` / `retire`  | `id` `retired` `children`                                 |
+| `done` / `retire`  | `id` `path` `retired` `children`                          |
 | `doctor`           | `root` `notes` `unclaimed` `articles` `slices` `findings` |
 
 读一轮的真实输出：

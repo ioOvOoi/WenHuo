@@ -608,7 +608,15 @@ test("done 了结刚读那篇", async () => {
   await invoke("next");
   const { code, text } = await invoke("done", "--json");
   assert.equal(code, 0);
-  assert.equal(JSON.parse(text).retired, true);
+  const done = JSON.parse(text);
+  assert.equal(done.retired, true);
+  assert.equal(done.path, "sub/某文.md");
+
+  const retire = JSON.parse(
+    (await invoke("retire", "sub/随笔.md", "--json")).text
+  );
+  assert.equal(retire.retired, true);
+  assert.equal(retire.path, "sub/随笔.md");
 });
 
 test("later 默认推一天，也可指定天数", async () => {
