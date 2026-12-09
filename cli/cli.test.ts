@@ -127,13 +127,25 @@ test("read 写一行 id，保 CRLF，并把正文打出来", async () => {
   await invoke("init");
   const { code, text } = await invoke("read", "sub/某文.md");
   assert.equal(code, 0);
-  assert.match(text, /第一段。这句话要切开。/);
-  assert.equal(text.includes("=="), false);
+  assert.match(text, /第一段。==这句话要切开。==/);
 
   const after = await readFile(join(root, "sub", "某文.md"), "utf8");
   assert.match(after, /\r\nwh: "[0-9a-f]{8}"\r\n/);
   const withoutId = after.replace(/\r\nwh: "[0-9a-f]{8}"/, "");
   assert.equal(withoutId, CRLF_NOTE);
+});
+
+test("read 不吃行内代码里的 ==", async () => {
+  await invoke("init");
+  await writeFile(
+    join(root, "sub", "着色.md"),
+    "# 着色\n\n`src == dst`，以及 `Blend == One`\n\n```\nkeep == both ==\n```\n",
+    "utf8"
+  );
+  const { code, text } = await invoke("read", "sub/着色.md");
+  assert.equal(code, 0);
+  assert.match(text, /`src == dst`，以及 `Blend == One`/);
+  assert.match(text, /keep == both ==/);
 });
 
 test("point 在正文末尾写一行注释，再跑一次仍只有一行，并保 CRLF", async () => {
