@@ -127,13 +127,25 @@ test("read 写一行 id，保 CRLF，并把正文打出来", async () => {
   await invoke("init");
   const { code, text } = await invoke("read", "sub/某文.md");
   assert.equal(code, 0);
-  assert.match(text, /第一段。这句话要切开。/);
-  assert.equal(text.includes("=="), false);
+  assert.match(text, /第一段。==这句话要切开。==/);
 
   const after = await readFile(join(root, "sub", "某文.md"), "utf8");
   assert.match(after, /\r\nwh: "[0-9a-f]{8}"\r\n/);
   const withoutId = after.replace(/\r\nwh: "[0-9a-f]{8}"/, "");
   assert.equal(withoutId, CRLF_NOTE);
+});
+
+test("read 不吃行内代码里的 ==", async () => {
+  await invoke("init");
+  await writeFile(
+    join(root, "sub", "着色.md"),
+    "# 着色\n\n`src == dst`，以及 `Blend == One`\n\n```\nkeep == both ==\n```\n",
+    "utf8"
+  );
+  const { code, text } = await invoke("read", "sub/着色.md");
+  assert.equal(code, 0);
+  assert.match(text, /`src == dst`，以及 `Blend == One`/);
+  assert.match(text, /keep == both ==/);
 });
 
 test("point 在正文末尾写一行注释，再跑一次仍只有一行，并保 CRLF", async () => {
@@ -377,8 +389,20 @@ test("切片继承父条目的优先级，出生后父条目改了也不跟着�
   assert.equal(queue.entries[0]?.priority, 10);
 });
 
-test("extract --dry-run 不写文件", async () => {
+test("extract --dry-run 不写盘、不认领", async () => {
   await invoke("init");
+  const notePath = join(root, "sub", "某文.md");
+  const logPath = join(root, ".WenHuo", "readlog.ndjson");
+  const before = await readFile(notePath, "utf8");
+  const logBefore = await readFile(logPath, "utf8");
+  assert.equal(before.includes("wh:"), false);
+
+  const shown = await invoke("extract", "sub/某文.md", "--dry-run");
+  assert.equal(shown.code, 0);
+  assert.match(shown.text, /将要切 1 片（未写入）/);
+  assert.equal(await readFile(notePath, "utf8"), before);
+  assert.equal(await readFile(logPath, "utf8"), logBefore);
+
   const { text } = await invoke(
     "extract",
     "sub/某文.md",
@@ -388,6 +412,9 @@ test("extract --dry-run 不写文件", async () => {
   const parsed = JSON.parse(text);
   assert.equal(parsed.created.length, 1);
   assert.equal(parsed.dryRun, true);
+  assert.equal(parsed.parent, null);
+  assert.equal(await readFile(notePath, "utf8"), before);
+  assert.equal(await readFile(logPath, "utf8"), logBefore);
   const files = await readdir(join(root, "sub"), { recursive: true });
   assert.equal(
     files.some((name) => String(name).includes("切片-")),
@@ -395,10 +422,44 @@ test("extract --dry-run 不写文件", async () => {
   );
 });
 
+test("extract --dry-run 已认领的笔记不改文件", async () => {
+  await invoke("init");
+  await invoke("read", "sub/某文.md");
+  const notePath = join(root, "sub", "某文.md");
+  const logPath = join(root, ".WenHuo", "readlog.ndjson");
+  const before = await readFile(notePath, "utf8");
+  const logBefore = await readFile(logPath, "utf8");
+  const id = before.match(/wh: "([0-9a-f]{8})"/)?.[1];
+  assert.ok(id);
+  const { text } = await invoke(
+    "extract",
+    "sub/某文.md",
+    "--dry-run",
+    "--json"
+  );
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.parent, id);
+  assert.equal(parsed.dryRun, true);
+  assert.equal(await readFile(notePath, "utf8"), before);
+  assert.equal(await readFile(logPath, "utf8"), logBefore);
+});
+
+test("extract --dry-run 没有高亮时也不认领", async () => {
+  await invoke("init");
+  const notePath = join(root, "sub", "随笔.md");
+  const before = await readFile(notePath, "utf8");
+  const { code } = await invoke("extract", "sub/随笔.md", "--dry-run");
+  assert.equal(code, 1);
+  assert.equal(await readFile(notePath, "utf8"), before);
+});
+
 test("正文没有高亮时报错", async () => {
   await invoke("init");
   const { code } = await invoke("extract", "sub/随笔.md");
   assert.equal(code, 1);
+  // 真写入的命令仍先认领，哪怕随后发现没有高亮。
+  const after = await readFile(join(root, "sub", "随笔.md"), "utf8");
+  assert.match(after, /wh: "[0-9a-f]{8}"/);
 });
 
 test("今天切的切片次日才入队", async () => {
@@ -547,7 +608,15 @@ test("done 了结刚读那篇", async () => {
   await invoke("next");
   const { code, text } = await invoke("done", "--json");
   assert.equal(code, 0);
-  assert.equal(JSON.parse(text).retired, true);
+  const done = JSON.parse(text);
+  assert.equal(done.retired, true);
+  assert.equal(done.path, "sub/某文.md");
+
+  const retire = JSON.parse(
+    (await invoke("retire", "sub/随笔.md", "--json")).text
+  );
+  assert.equal(retire.retired, true);
+  assert.equal(retire.path, "sub/随笔.md");
 });
 
 test("later 默认推一天，也可指定天数", async () => {

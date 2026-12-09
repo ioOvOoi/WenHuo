@@ -85,8 +85,9 @@ nvim --headless --clean "+luafile nvim/selftest.lua"
 在仓库根执行。脚本自己造一片临时库（`$TMP` 下的随机目录）、自己写笔记、
 自己跑 `wh init`，跑完删掉。连跑两次结果一样，不需要预先准备任何东西。
 
-它跑 19 项检查：`queue` / `read` / `point --at` / `extract` / `later` 的 JSON、
-行号落在 frontmatter 里会报错、找不到笔记时报错、六个命令都注册了。**不碰真实 vault。**
+它跑 21 项检查：`queue` / `read` / `point --at` / `extract` / `later` / `done` 的 JSON
+（`done` 要带回路径，`:WhDone` 的提示用这个路径）、行号落在 frontmatter 里会报错、
+找不到笔记时报错、六个命令都注册了。**不碰真实 vault。**
 
 要指定目录就跑：
 

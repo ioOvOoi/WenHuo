@@ -172,13 +172,47 @@ ok, data, err = wait(function(cb)
 end)
 check("later 回 due", ok and data ~= nil and type(data.due) == "string", err)
 
--- 6. 找不到笔记时报错，不崩。
+-- 6. done / retire 的 JSON 带路径。提示用这个字段，Lua 不自己推算。
+ok, data, err = wait(function(cb)
+  cli.call({ "done" }, cb)
+end)
+check(
+  "done 回 path",
+  ok and data ~= nil and data.path == "甲文.md",
+  err or (data and vim.inspect(data))
+)
+
+local captured = {}
+local prev_notify = vim.notify
+vim.notify = function(msg, level, opts)
+  table.insert(captured, msg)
+  return prev_notify(msg, level, opts)
+end
+wh.done()
+local deadline = vim.uv.now() + 20000
+local message = nil
+while message == nil and vim.uv.now() < deadline do
+  vim.wait(50)
+  for _, msg in ipairs(captured) do
+    if type(msg) == "string" and msg:find("了结", 1, true) then
+      message = msg
+    end
+  end
+end
+vim.notify = prev_notify
+check(
+  "了结提示带路径",
+  message ~= nil and message:find("甲文.md", 1, true) ~= nil,
+  tostring(message)
+)
+
+-- 7. 找不到笔记时报错，不崩。
 ok, data, err = wait(function(cb)
   cli.call({ "read", "不存在.md" }, cb)
 end)
 check("读不存在的笔记时报错", ok and data == nil and err ~= nil, tostring(err))
 
--- 7. setup 注册了六个命令。
+-- 8. setup 注册了六个命令。
 wh.setup({ root = root })
 for _, name in ipairs({
   "WhQueue",
