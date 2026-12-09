@@ -2,7 +2,7 @@
 
 术语以 `GLOSSARY.md` 为准，取舍的理由见 `docs/adr/`，渐进阅读的原始原则见 `docs/research/incremental-reading-principles.md`。
 
-- 范围：**两批**。第一批「读得舒服」——文章、切片、队列、阅读点、图片、公式、注释。第二批「记得住」——挖空、遮挡、FSRS。卡片与复习一律不做（ADR 0037）。
+- 范围：**两批**。第一批「读得舒服」——文章、切片、队列、阅读点。第二批已经做了挖空与 FSRS 复习（ADR 0043）。图片遮挡还没做。
 - 现状：`core/` 十一个模块、`cli/` 九条命令、128 项测试全绿。第一批的呈现层（图片、公式、注释）与 frontmatter 状态字段尚未写。
 
 ## 一句话
@@ -117,7 +117,7 @@ wh-priority: 40
 
 ## 正文呈现
 
-**核心不呈现正文。** `wh read` / `wh next` 把正文原样打出来：不转反显、不折行、不藏注释、不画图片、不排公式（ADR 0041）。图片链接就是图片链接，`$x^2$` 就是 `$x^2$`。
+**核心不呈现正文。** `wh read` / `wh next` 把正文打出来：不转反显、不藏注释、不画图片、不排公式（ADR 0041）。图片链接就是图片链接，`$x^2$` 就是 `$x^2$`。唯一的例外是挖空：人读输出先把 `{{cN::答案}}` 收成 `[…]`，文件字节不动；`wh flip` 才打出答案（ADR 0043）。`--json` 的 read / next 仍不带正文。
 
 正文里只有一处例外：有阅读点 `<!-- wh-point -->` 时，从那一行之后开始打（ADR 0042）。那一行本身与它前面的正文不显示。没有阅读点就从头打。
 
@@ -132,30 +132,34 @@ wh-priority: 40
 
 日常不用打路径。作用对象是「今天最后读的那篇」（ADR 0032）。
 
-| 命令                               | 做什么                                                                 | 写入                                 |
-| ---------------------------------- | ---------------------------------------------------------------------- | ------------------------------------ |
-| `wh`                               | 等同 `wh queue`                                                        | 零写入                               |
-| `wh next`                          | 读队列第一条，打正文                                                   | 一行 id + 一条 read + `wh-due`       |
-| `wh cut`                           | 切刚读那篇的高亮                                                       | 新文件 + extract                     |
-| `wh later [天数]`                  | 把刚读那篇推后，默认 1 天                                              | 一条 postpone + `wh-due`             |
-| `wh done`                          | 了结刚读那篇                                                           | 一条 retire                          |
-| `wh queue [--limit N]`             | 打今日队列                                                             | 零写入                               |
-| `wh doctor`                        | 报重复 id、缺父、非法日期、已消失的 id、坏行                           | 零写入                               |
-| `wh init`                          | 建 `.WenHuo/` 与两个空流水                                             | 只建目录                             |
-| `wh read <笔记>`                   | 认领 + 记一轮阅读，打正文                                              | 一行 id + 一条 read + `wh-due`       |
-| `wh point <笔记>`                  | 在正文里插一行 `<!-- wh-point -->`（`--at <行号>` 指定插在哪一行之前） | 改一行正文                           |
-| `wh extract <笔记>`                | 把正文里每处 `==高亮==` 切成一片                                       | 新文件 + extract                     |
-| `wh priority <笔记\|目录> <0-100>` | 改优先级；目录形式默认只报不写                                         | 一条 priority / 一批 + `wh-priority` |
-| `wh retire <笔记>`                 | 了结                                                                   | 一条 retire                          |
+| 命令                                 | 做什么                                                                 | 写入                                 |
+| ------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------ |
+| `wh`                                 | 等同 `wh queue`                                                        | 零写入                               |
+| `wh next`                            | 读队列第一条，打正文                                                   | 一行 id + 一条 read + `wh-due`       |
+| `wh cut`                             | 切刚读那篇的高亮                                                       | 新文件 + extract                     |
+| `wh later [天数]`                    | 把刚读那篇推后，默认 1 天                                              | 一条 postpone + `wh-due`             |
+| `wh done`                            | 了结刚读那篇                                                           | 一条 retire                          |
+| `wh queue [--limit N]`               | 打今日队列                                                             | 零写入                               |
+| `wh doctor`                          | 报重复 id、缺父、非法日期、已消失的 id、坏行                           | 零写入                               |
+| `wh init`                            | 建 `.WenHuo/` 与两个空流水                                             | 只建目录                             |
+| `wh read <笔记>`                     | 认领 + 记一轮阅读，打正文                                              | 一行 id + 一条 read + `wh-due`       |
+| `wh point <笔记>`                    | 在正文里插一行 `<!-- wh-point -->`（`--at <行号>` 指定插在哪一行之前） | 改一行正文                           |
+| `wh extract <笔记>`                  | 把正文里每处 `==高亮==` 切成一片                                       | 新文件 + extract                     |
+| `wh priority <笔记\|目录> <0-100>`   | 改优先级；目录形式默认只报不写                                         | 一条 priority / 一批 + `wh-priority` |
+| `wh retire <笔记>`                   | 了结                                                                   | 一条 retire                          |
+| `wh card [笔记]`                     | 把这篇里已写好的 `{{cN::}}` 按编号收成卡片。不推断、不改正文           | 新文件 + 一条 card                   |
+| `wh review`                          | 出示一张到期卡片的题面，答案不出现                                     | 一条 show                            |
+| `wh flip`                            | 揭开刚读或刚复习的那篇的答案                                           | 一条 flip                            |
+| `wh grade <again\|hard\|good\|easy>` | 给刚揭开的卡片打分，按 FSRS 改下次到期                                 | 一条 grade                           |
 
 - 只做这些。不发明新的领域逻辑。
 - 认领是隐式的：任何写命令碰到没有 `wh:` 行的笔记会先认领，再执行。
 - `--root` 在每条命令上同一个意思：指定库根，不做向上查找（ADR 0040 待写，票 01）。
 - `wh --json` 等同 `wh queue --json`。
 
-## 第一批明确不做
+## 明确不做
 
-- 挖空、卡片、遮挡、FSRS 复习（`core/fsrs.ts` 与 `core/markers.ts` 的挖空部分留着，无调用者）
+- 图片遮挡
 - 分诊五档、线、自动下沉、渐进摘要
 - Skill、剪藏整理、局域网网页
 - 模型调用、MCP、宿主插件
@@ -163,12 +167,13 @@ wh-priority: 40
 
 ## 谁是主阅读器
 
-**Neovim。** 文火自己的 nvim 插件只做键位层：`:WhQueue` / `:WhNext` / `:WhCut` / `:WhPoint` / `:WhDone`，渲染交 `render-markdown.nvim`，图片交 `image.nvim`，公式交 Neovim，Lua 不碰文件、不算队列（ADR 0040）。
+**Neovim。** 文火自己的 nvim 插件只做键位层：`:WhQueue` / `:WhNext` / `:WhCut` / `:WhPoint` / `:WhDone`，加上 `:WhCard` / `:WhReview` / `:WhFlip` / `:WhGrade`。挖空的遮罩是显示层，不写文件。渲染交 `render-markdown.nvim`，图片交 `image.nvim`，公式交 Neovim，Lua 不算队列（ADR 0040）。
 
 `wh read` / `wh next` 在终端里打正文是应急通道，且**原样打**（ADR 0041）。它不排版、不画图、不排公式。
 
 ## 完成标准
 
-- 第一批：纯终端能走完一天——`wh` 看队列、`wh next` 读（图片与公式按能力显示或降级）、`wh cut` 切、`wh point` 记阅读点、`wh later` 推、`wh done` 了结、`wh doctor` 体检。
+- 纯终端能走完一天——`wh` 看队列、`wh next` 读、`wh cut` 切、`wh point` 记阅读点、`wh later` 推、`wh done` 了结、`wh doctor` 体检。
+- 挖空能走完一轮——写 `{{c1::答案}}`、`wh card` 收成卡片、`wh review` 看不到答案、`wh flip` 看得到、`wh grade` 改到期日。
 - `npm run check` 全绿。
 - `--json` 字段名与 `core` 类型同名，且 `cli/contract.ts` 与 `cli/run.ts` 的分发一致。
