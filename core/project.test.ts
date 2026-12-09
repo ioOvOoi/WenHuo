@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { addDays, dayKey } from "./day.ts";
+import { nextIntervalDays, nextMemory } from "./fsrs.ts";
 import type { Event } from "./journal.ts";
 import { nextInterval, projectTopics } from "./project.ts";
 
@@ -147,11 +149,81 @@ test("point 事件重放时忽略", () => {
   assert.equal(states.size, 0);
 });
 
-test("评分事件在阶段 1 被忽略", () => {
-  const { states } = projectTopics([
+test("没有 card 事件的评分不产生主题，也不产生卡片", () => {
+  const { states, cards } = projectTopics([
     { kind: "grade", at: at(1), id: "a", grade: "good", elapsed: 4 },
   ]);
   assert.equal(states.size, 0);
+  assert.equal(cards.size, 0);
+});
+
+test("正文不会被重放看见：只有 card 事件才是卡片", () => {
+  const { cards } = projectTopics([
+    {
+      kind: "read",
+      at: at(1),
+      id: "a",
+      day: "2026-01-10",
+      intervalBefore: null,
+    },
+  ]);
+  assert.equal(cards.size, 0);
+});
+
+test("一张卡评一次分，到期日按 FSRS 往后走", () => {
+  const born = at(1);
+  const graded = at(2);
+  const events: Event[] = [
+    {
+      kind: "card",
+      at: born,
+      parent: "p",
+      child: "c",
+      cloze: "c1",
+    },
+    { kind: "grade", at: graded, id: "c", grade: "again", elapsed: 0 },
+  ];
+  const card = projectTopics(events).cards.get("c");
+  const memory = nextMemory(null, 0, "again");
+  const interval = nextIntervalDays(memory);
+  assert.equal(card?.cloze, "c1");
+  assert.equal(card?.parent, "p");
+  assert.equal(card?.reps, 1);
+  assert.equal(card?.intervalDays, interval);
+  assert.equal(card?.due, addDays(dayKey(graded), interval));
+  assert.ok(interval >= 1);
+});
+
+test("again 与 easy 的间隔不一样", () => {
+  const again = nextIntervalDays(nextMemory(null, 0, "again"));
+  const easy = nextIntervalDays(nextMemory(null, 0, "easy"));
+  assert.notEqual(again, easy);
+  assert.ok(easy > again);
+});
+
+test("show 与 flip 不改卡片到期日", () => {
+  const { cards } = projectTopics([
+    { kind: "card", at: at(1), parent: "p", child: "c", cloze: "c1" },
+    { kind: "show", at: at(2), id: "c", day: "2026-01-10" },
+    { kind: "flip", at: at(3), id: "c", day: "2026-01-10" },
+  ]);
+  assert.equal(cards.get("c")?.due, null);
+  assert.equal(cards.get("c")?.reps, 0);
+});
+
+test("卡片不记入新鲜切片的出生表", () => {
+  const { born } = projectTopics([
+    { kind: "card", at: at(1), parent: "p", child: "c", cloze: "c1" },
+  ]);
+  assert.equal(born.has("c"), false);
+});
+
+test("了结卡片之后不再算未了结", () => {
+  const { cards } = projectTopics([
+    { kind: "card", at: at(1), parent: "p", child: "c", cloze: "c1" },
+    { kind: "retire", at: at(2), id: "c" },
+  ]);
+  assert.equal(cards.get("c")?.retired, true);
 });
 
 test("重放结果与事件顺序无关，只与最后一条有关", () => {

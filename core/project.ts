@@ -1,14 +1,17 @@
 /**
  * 重放流水，得到每个条目此刻的状态（ADR 0028 / 0030）。
  *
- * 这是阶段 1 唯一的状态来源。笔记文件里只有一行 id，没有任何派生字段。
+ * 主题的阅读状态从 readlog 重放。卡片的记忆状态从 card 与 grade 重放（ADR 0043）。
+ * 正文里有没有挖空标记，不参与这里的判断。
  */
 
 import { addDays, dayKey } from "./day.ts";
-import type { Event, ReadEvent } from "./journal.ts";
+import { nextIntervalDays, nextMemory } from "./fsrs.ts";
+import type { Event, GradeEvent, ReadEvent } from "./journal.ts";
 import {
   DEFAULT_A_FACTOR,
   initialState,
+  type CardState,
   type NoteId,
   type TopicState,
 } from "./types.ts";
@@ -16,8 +19,62 @@ import {
 export interface Projection {
   /** id → 当前状态。只含有过事件的 id。 */
   readonly states: Map<NoteId, TopicState>;
-  /** 切片是哪个日子切出来的。用于「次日才入队」。 */
+  /** 切片是哪个日子切出来的。用于「次日才入队」。卡片不记在这里。 */
   readonly born: Map<NoteId, string>;
+  /** 卡片。只来自 card 事件，评分在这上面推进。 */
+  readonly cards: Map<NoteId, CardState>;
+}
+
+function blankCard(
+  id: NoteId,
+  parent: NoteId,
+  cloze: string,
+  priority: number
+): CardState {
+  return {
+    id,
+    parent,
+    cloze,
+    priority,
+    retired: false,
+    due: null,
+    reps: 0,
+    intervalDays: null,
+    last: null,
+    stability: null,
+    stabilityFast: null,
+    difficulty: null,
+  };
+}
+
+/** 按一条评分推进卡片。prev 的记忆状态为空表示新卡。 */
+function applyGrade(card: CardState, event: GradeEvent): CardState {
+  const prev =
+    card.stability === null ||
+    card.stabilityFast === null ||
+    card.difficulty === null
+      ? null
+      : {
+          stability: card.stability,
+          stabilityFast: card.stabilityFast,
+          difficulty: card.difficulty,
+        };
+  const elapsed = Number.isFinite(event.elapsed)
+    ? Math.max(0, event.elapsed)
+    : 0;
+  const memory = nextMemory(prev, elapsed, event.grade);
+  const intervalDays = nextIntervalDays(memory);
+  const day = dayKey(event.at);
+  return {
+    ...card,
+    reps: card.reps + 1,
+    last: day,
+    due: addDays(day, intervalDays),
+    intervalDays,
+    stability: memory.stability,
+    stabilityFast: memory.stabilityFast,
+    difficulty: memory.difficulty,
+  };
 }
 
 function put(states: Map<NoteId, TopicState>, id: NoteId): TopicState {
@@ -47,6 +104,9 @@ export function projectTopics(
 ): Projection {
   const states = new Map<NoteId, TopicState>();
   const born = new Map<NoteId, string>();
+  const cards = new Map<NoteId, CardState>();
+  // 评分若写在 card 事件之前，先攒着，等卡片出生再补上。
+  const earlyGrades = new Map<NoteId, GradeEvent[]>();
 
   for (const event of events) {
     switch (event.kind) {
@@ -89,23 +149,56 @@ export function projectTopics(
         const state = put(states, event.id);
         const value = Math.min(100, Math.max(0, Math.round(event.value)));
         states.set(event.id, { ...state, priority: value });
+        const card = cards.get(event.id);
+        if (card) cards.set(event.id, { ...card, priority: value });
         break;
       }
       case "retire": {
         const state = put(states, event.id);
         states.set(event.id, { ...state, retired: true });
+        const card = cards.get(event.id);
+        if (card) cards.set(event.id, { ...card, retired: true });
         break;
       }
       case "point":
-        // 阅读点在正文注释里（ADR 0042）。事件类型保留，重放时忽略。
+      case "show":
+      case "flip":
+        // 阅读点在正文里。show / flip 只标记「看过题面、揭过答案」，不改排程。
         break;
-      case "grade":
-        // 阶段 1 没有卡片。评分事件保留在类型里，重放时忽略。
+      case "card": {
+        const parent = put(states, event.parent);
+        states.set(event.parent, parent);
+        const child = put(states, event.child);
+        const priority = parent.priority;
+        states.set(event.child, {
+          ...child,
+          parent: event.parent,
+          priority,
+        });
+        let card = blankCard(event.child, event.parent, event.cloze, priority);
+        const queued = earlyGrades.get(event.child);
+        if (queued) {
+          for (const grade of queued) card = applyGrade(card, grade);
+          earlyGrades.delete(event.child);
+        }
+        cards.set(event.child, card);
         break;
+      }
+      case "grade": {
+        const card = cards.get(event.id);
+        if (!card) {
+          const queued = earlyGrades.get(event.id) ?? [];
+          queued.push(event);
+          earlyGrades.set(event.id, queued);
+          break;
+        }
+        cards.set(event.id, applyGrade(card, event));
+        break;
+      }
     }
   }
 
-  return { states, born };
+  return { states, born, cards };
 }
 
 /** 某个 id 最近一轮阅读事件的日期，没有返回 null。 */

@@ -26,7 +26,7 @@
 3. **FSRS 状态放哪**：`core/fsrs.ts` 已经写好，但状态字段（stability / stabilityFast / difficulty）是算法私有，按 ADR 0036 不进 frontmatter，只能进流水。
 4. **复习交互**：一屏一个 item、先揭后评，评分键位与 `wh review` 的具体形状。
 
-这四件没定之前，第二批不写代码。
+这四件没定之前，第二批不写代码。决定已经记在 ADR 0043：挖空按那四条做了，图片遮挡仍未做。本份的两批分界、显式身份、FSRS 状态不进 frontmatter，这三条继续有效。
 
 ## 第一批包含什么，不包含什么
 

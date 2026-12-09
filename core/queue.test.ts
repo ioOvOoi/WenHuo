@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildQueue } from "./queue.ts";
-import { DEFAULT_QUOTA, initialState, type Note, type Quota, type TopicState } from "./types.ts";
+import {
+  DEFAULT_QUOTA,
+  initialState,
+  type Note,
+  type Quota,
+  type TopicState,
+} from "./types.ts";
 
 const TODAY = "2026-01-10";
 
@@ -27,6 +33,7 @@ interface Args {
   readonly quota?: Quota;
   readonly readToday?: Set<string>;
   readonly fresh?: Set<string>;
+  readonly skip?: Set<string>;
 }
 
 function paths(input: Args): string[] {
@@ -37,6 +44,7 @@ function paths(input: Args): string[] {
     quota: input.quota ?? quota(),
     ...(input.readToday ? { readToday: input.readToday } : {}),
     ...(input.fresh ? { fresh: input.fresh } : {}),
+    ...(input.skip ? { skip: input.skip } : {}),
   }).entries.map((entry) => entry.path);
 }
 
@@ -46,22 +54,31 @@ test("还没认领的笔记立刻可读", () => {
 
 test("到期日没到的不进队列", () => {
   assert.deepEqual(
-    paths({ notes: [note("a.md", "a")], states: states(st("a", { due: "2026-02-01" })) }),
-    [],
+    paths({
+      notes: [note("a.md", "a")],
+      states: states(st("a", { due: "2026-02-01" })),
+    }),
+    []
   );
 });
 
 test("今天到期就进来", () => {
   assert.deepEqual(
-    paths({ notes: [note("a.md", "a")], states: states(st("a", { due: TODAY })) }),
-    ["a.md"],
+    paths({
+      notes: [note("a.md", "a")],
+      states: states(st("a", { due: TODAY })),
+    }),
+    ["a.md"]
   );
 });
 
 test("了结的不进队列", () => {
   assert.deepEqual(
-    paths({ notes: [note("a.md", "a")], states: states(st("a", { retired: true })) }),
-    [],
+    paths({
+      notes: [note("a.md", "a")],
+      states: states(st("a", { retired: true })),
+    }),
+    []
   );
 });
 
@@ -72,15 +89,18 @@ test("今天已经读过的不再出现", () => {
       states: states(st("a")),
       readToday: new Set(["a"]),
     }),
-    [],
+    []
   );
 });
 
 test("优先级小的先", () => {
   const notes = [note("a.md", "a"), note("b.md", "b")];
   assert.deepEqual(
-    paths({ notes, states: states(st("a", { priority: 80 }), st("b", { priority: 20 })) }),
-    ["b.md", "a.md"],
+    paths({
+      notes,
+      states: states(st("a", { priority: 80 }), st("b", { priority: 20 })),
+    }),
+    ["b.md", "a.md"]
   );
 });
 
@@ -89,15 +109,21 @@ test("同优先级按到期日早的在前", () => {
   assert.deepEqual(
     paths({
       notes,
-      states: states(st("a", { due: "2026-01-10" }), st("b", { due: "2026-01-08" })),
+      states: states(
+        st("a", { due: "2026-01-10" }),
+        st("b", { due: "2026-01-08" })
+      ),
     }),
-    ["b.md", "a.md"],
+    ["b.md", "a.md"]
   );
 });
 
 test("到期日相同按路径", () => {
   const notes = [note("z.md", "z"), note("a.md", "a")];
-  assert.deepEqual(paths({ notes, states: states(st("z"), st("a")) }), ["a.md", "z.md"]);
+  assert.deepEqual(paths({ notes, states: states(st("z"), st("a")) }), [
+    "a.md",
+    "z.md",
+  ]);
 });
 
 test("文章与切片分桶", () => {
@@ -108,9 +134,15 @@ test("文章与切片分桶", () => {
     today: TODAY,
     quota: quota({ article: 1, slice: 0 }),
   });
-  assert.deepEqual(result.entries.map((e) => e.path), ["art.md"]);
+  assert.deepEqual(
+    result.entries.map((e) => e.path),
+    ["art.md"]
+  );
   assert.equal(result.deferred.slice, 1);
-  assert.deepEqual(result.entries.map((e) => e.category), ["article"]);
+  assert.deepEqual(
+    result.entries.map((e) => e.category),
+    ["article"]
+  );
 });
 
 test("撞到分项上限跳过这一类，继续放别的类", () => {
@@ -121,7 +153,10 @@ test("撞到分项上限跳过这一类，继续放别的类", () => {
     today: TODAY,
     quota: quota({ article: 1 }),
   });
-  assert.deepEqual(result.entries.map((e) => e.path), ["a1.md", "s1.md"]);
+  assert.deepEqual(
+    result.entries.map((e) => e.path),
+    ["a1.md", "s1.md"]
+  );
   assert.equal(result.deferred.article, 1);
 });
 
@@ -144,7 +179,18 @@ test("今天才切的切片不出现在今天队列", () => {
       states: states(st("art", { retired: true }), st("sl", { parent: "art" })),
       fresh: new Set(["sl"]),
     }),
-    [],
+    []
+  );
+});
+
+test("卡片不进阅读队列", () => {
+  assert.deepEqual(
+    paths({
+      notes: [note("art.md", "art"), note("卡片-c1.md", "card")],
+      states: states(st("art"), st("card", { parent: "art" })),
+      skip: new Set(["card"]),
+    }),
+    ["art.md"]
   );
 });
 
@@ -152,6 +198,6 @@ test("不同 id 的笔记互不影响", () => {
   const notes = [note("a.md", "a"), note("b.md", "b")];
   assert.deepEqual(
     paths({ notes, states: states(st("a", { retired: true }), st("b")) }),
-    ["b.md"],
+    ["b.md"]
   );
 });

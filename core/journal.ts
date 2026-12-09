@@ -2,7 +2,7 @@
  * 两个只增不改的流水（ADR 0028 / 0030）。
  *
  * readlog.ndjson  阅读轮次、切片、阅读点、优先级、了结
- * revlog.ndjson   卡片评分。阶段 1 不写，为卡片预留。
+ * revlog.ndjson   卡片评分。记忆状态只从这里重放（ADR 0002、0043）。
  *
  * 除了 `wh: <id>` 那一行，条目的一切状态都由这些事件重放得出。
  */
@@ -63,7 +63,7 @@ export interface RetireEvent {
   readonly id: NoteId;
 }
 
-/** 卡片评分。阶段 1 不产生。 */
+/** 卡片评分。写进 revlog，是记忆状态的正本。 */
 export interface GradeEvent {
   readonly kind: "grade";
   readonly at: number;
@@ -73,6 +73,35 @@ export interface GradeEvent {
   readonly elapsed: number;
 }
 
+/**
+ * 把一篇里的一个挖空编号收成一张卡片。
+ * 身份只来自这条事件，不来自正文里有没有 `{{cN::}}`（ADR 0043）。
+ */
+export interface CardEvent {
+  readonly kind: "card";
+  readonly at: number;
+  readonly parent: NoteId;
+  readonly child: NoteId;
+  /** 挖空编号，如 c1。 */
+  readonly cloze: string;
+}
+
+/** 题面已经给用户看过。不改到期日，只用来知道「刚在复习哪一张」。 */
+export interface ShowEvent {
+  readonly kind: "show";
+  readonly at: number;
+  readonly id: NoteId;
+  readonly day: string;
+}
+
+/** 答案已经揭开。评分之前必须有一条，而且晚于对应的 show（先揭后评）。 */
+export interface FlipEvent {
+  readonly kind: "flip";
+  readonly at: number;
+  readonly id: NoteId;
+  readonly day: string;
+}
+
 export type Event =
   | ReadEvent
   | ExtractEvent
@@ -80,7 +109,10 @@ export type Event =
   | PriorityEvent
   | RetireEvent
   | PostponeEvent
-  | GradeEvent;
+  | GradeEvent
+  | CardEvent
+  | ShowEvent
+  | FlipEvent;
 
 export function fileFor(event: Event): typeof REVLOG | typeof READLOG {
   return event.kind === "grade" ? REVLOG : READLOG;

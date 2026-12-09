@@ -116,6 +116,26 @@ test("每条命令的 --json 键与契约表一致，少一个多一个都红", 
     assert.equal(retire.code, 0);
     expectKeys(retire.body, JSON_FIELDS.retire);
 
+    await writeFile(
+      join(dir, "挖空.md"),
+      "间隔效应是 {{c1::分散}} 比集中更好。\n",
+      "utf8"
+    );
+    const card = await json(dir, ["card", "挖空.md"]);
+    assert.equal(card.code, 0);
+    expectKeys(card.body, JSON_FIELDS.card);
+    const review = await json(dir, ["review"]);
+    assert.equal(review.code, 0);
+    expectKeys(review.body, JSON_FIELDS.review);
+    assert.equal(String(review.body.prompt).includes("分散"), false);
+    const flip = await json(dir, ["flip"]);
+    assert.equal(flip.code, 0);
+    expectKeys(flip.body, JSON_FIELDS.flip);
+    assert.equal(String(flip.body.answer).includes("分散"), true);
+    const grade = await json(dir, ["grade", "good"]);
+    assert.equal(grade.code, 0);
+    expectKeys(grade.body, JSON_FIELDS.grade);
+
     await json(bad, ["init"]);
     await writeFile(join(bad, ".WenHuo", "readlog.ndjson"), "坏\n", "utf8");
     const ill = await json(bad, ["doctor"]);

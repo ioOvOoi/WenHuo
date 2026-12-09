@@ -121,9 +121,24 @@ function assertFileOrdered(file: string, events: readonly Event[]): void {
 }
 
 function illegalDay(event: Event): string | null {
-  if (event.kind !== "read") return null;
+  if (event.kind !== "read" && event.kind !== "show" && event.kind !== "flip") {
+    return null;
+  }
   if (typeof event.day === "string" && isDay(event.day)) return null;
   return typeof event.day === "string" ? event.day : String(event.day);
+}
+
+function illegalGrade(event: Event): string | null {
+  if (event.kind !== "grade") return null;
+  if (
+    event.grade === "again" ||
+    event.grade === "hard" ||
+    event.grade === "good" ||
+    event.grade === "easy"
+  ) {
+    return null;
+  }
+  return typeof event.grade === "string" ? event.grade : String(event.grade);
 }
 
 /**
@@ -153,8 +168,20 @@ export async function loadJournal(root: string): Promise<LoadedJournal> {
     assertFileOrdered(file, parsed.records);
     for (const event of parsed.records) {
       const day = illegalDay(event);
-      if (day !== null && event.kind === "read") {
+      if (
+        day !== null &&
+        (event.kind === "read" ||
+          event.kind === "show" ||
+          event.kind === "flip")
+      ) {
         const message = `${file} 非法日期：笔记 ${event.id} 的 day 是 ${JSON.stringify(day)}`;
+        problems.push(message);
+        warn(message);
+        continue;
+      }
+      const grade = illegalGrade(event);
+      if (grade !== null && event.kind === "grade") {
+        const message = `${file} 非法评分：笔记 ${event.id} 的 grade 是 ${JSON.stringify(grade)}`;
         problems.push(message);
         warn(message);
         continue;

@@ -1,13 +1,14 @@
 /**
- * 终端里的正文呈现（ADR 0035，已被 ADR 0041 取代）。零依赖，不做全屏 TUI。
+ * 终端里的正文呈现（ADR 0035，已被 ADR 0041 取代）。不引第三方包，不做全屏 TUI。
  *
- * 只做三件事：`==高亮==` 转反显、连续空行折成一空行、按终端宽度折行。
- * 代码围栏里的内容原样保留：不折行、不转反显。
+ * 无颜色时正文原样：不剥 `==`（ADR 0041）。有颜色时只给真正的 `==高亮==` 上反显。
+ * 行内代码与代码围栏里的 `==` 一律留下。连续空行折成一空行、按终端宽度折行，
+ * 这两件旧行为留着，不再扩展。
  */
 
+import { parseHighlights } from "../core/markers.ts";
 import { displayWidth } from "./render.ts";
 
-const HIGHLIGHT = /==([^=]+)==/g;
 const FENCE = /^\s*(```|~~~)/;
 
 export interface FormatOptions {
@@ -29,11 +30,22 @@ function reverse(text: string): string {
   return `\u001B[7m${text}\u001B[0m`;
 }
 
-/** 把一行里的 `==…==` 换成反显。围栏内不调用这个。 */
+/**
+ * 有颜色时，把这一行里真正的 `==高亮==` 换成反显。
+ * 行内代码里的 `==` 不配成一对，也不剥掉。无颜色时原样返回。
+ * 围栏内不调用这个。
+ */
 function paint(line: string, color: boolean): string {
-  const plain = line.replace(HIGHLIGHT, (_all, inner: string) => inner);
-  if (!color) return plain;
-  return line.replace(HIGHLIGHT, (_all, inner: string) => reverse(inner));
+  if (!color) return line;
+  const marks = parseHighlights(line);
+  if (marks.length === 0) return line;
+  let out = line;
+  for (let index = marks.length - 1; index >= 0; index -= 1) {
+    const mark = marks[index];
+    if (mark === undefined) continue;
+    out = `${out.slice(0, mark.start)}${reverse(mark.text)}${out.slice(mark.end)}`;
+  }
+  return out;
 }
 
 /**

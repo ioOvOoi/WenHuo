@@ -3,10 +3,13 @@
  */
 
 import {
+  commandCard,
   commandCut,
   commandDoctor,
   commandDone,
   commandExtract,
+  commandFlip,
+  commandGrade,
   commandInit,
   commandLater,
   commandNext,
@@ -15,6 +18,7 @@ import {
   commandQueue,
   commandRead,
   commandRetire,
+  commandReview,
 } from "./commands.ts";
 import { out, raw, setJsonMode } from "./render.ts";
 import { CliError } from "./store.ts";
@@ -27,6 +31,12 @@ const HELP = `文火 wh —— 把一本 Markdown 库变成一条可读完的队
   wh cut                            把刚读那篇里的 ==高亮== 切成切片
   wh later [天数]                   把刚读那篇推迟（默认 1 天）
   wh done                           了结刚读那篇
+
+挖空与复习：
+  wh card [笔记]                    把这篇里的 {{cN::答案}} 收成卡片
+  wh review                         出示一张到期卡片，答案先遮住
+  wh flip                           揭开刚读或刚复习的那篇的答案
+  wh grade <again|hard|good|easy>   给刚揭开的卡片打分
 
 指定某一篇：
   wh read <笔记>                    读指定一篇
@@ -44,7 +54,7 @@ const HELP = `文火 wh —— 把一本 Markdown 库变成一条可读完的队
   --json        机器读的输出，字段名与 core 类型同名
   --root <目录> 指定库根，默认从当前目录向上找
   --one         extract 只切第一处还没切过的高亮
-  --dry-run     extract 只报将要切什么，不写文件
+  --dry-run     extract 只报将要切什么，不写盘、不认领
   --yes         priority 的目录形式真写入
 `;
 
@@ -164,6 +174,16 @@ export const DISPATCH: Record<string, CommandHandler> = {
   },
   retire: (cwd, parsed) =>
     commandRetire(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed)),
+  card: (cwd, parsed) =>
+    commandCard(cwd, parsed.positional[0], rootOptions(parsed)),
+  review: (cwd, parsed) => commandReview(cwd, rootOptions(parsed)),
+  flip: (cwd, parsed) => commandFlip(cwd, rootOptions(parsed)),
+  grade: (cwd, parsed) =>
+    commandGrade(
+      cwd,
+      need(parsed, 0, "again、hard、good 或 easy"),
+      rootOptions(parsed)
+    ),
 };
 
 export async function run(argv: readonly string[]): Promise<number> {

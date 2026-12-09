@@ -6,6 +6,7 @@
 ---   3. 用 vim.system，不用 jobstart，不用 :!。
 
 local cli = require("wh.cli")
+local cloze = require("wh.cloze")
 local ui = require("wh.ui")
 
 local M = {}
@@ -75,6 +76,7 @@ local function open(path, line)
   end
   -- 渲染是可选的：没装 render-markdown 也能读，只是没有底色。
   pcall(vim.cmd, "RenderMarkdown enable")
+  cloze.conceal()
   state.last = path
 end
 
@@ -201,6 +203,106 @@ function M.done()
   end)
 end
 
+--- 把一段已经算好的题面或答案放进临时缓冲区。不写库里的文件。
+local function show_text(text)
+  local buf = vim.api.nvim_create_buf(false, true)
+  local lines = vim.split(text or "", "\n", { plain = true })
+  if #lines == 0 then
+    lines = { "" }
+  end
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].buftype = "nofile"
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].modifiable = false
+  vim.api.nvim_set_current_buf(buf)
+end
+
+--- 阅读时遮住当前缓冲区里的挖空。WhNext / WhQueue 打开笔记时也会走这里。
+function M.conceal_current()
+  return cloze.conceal()
+end
+
+function M.cloze_namespace()
+  return cloze.namespace()
+end
+
+--- `:WhCard`：把当前文件里已经写好的挖空收成卡片。
+function M.card()
+  if not guard_clean() then
+    return
+  end
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    local name = vim.api.nvim_buf_get_name(0)
+    local args = { "card" }
+    if name ~= "" then
+      args = { "card", relative(name) }
+    end
+    cli.call(args, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      local created = data.created or {}
+      if #created == 0 then
+        notify("没有新的挖空可收。")
+        return
+      end
+      notify(("收成 %d 张卡片"):format(#created))
+    end)
+  end)
+end
+
+--- `:WhReview`：题面进临时缓冲区，答案不在里面。
+function M.review()
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    cli.call({ "review" }, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      show_text(data.prompt or "")
+      state.last = data.path
+      notify(("答案已遮住：%s %s"):format(data.path or "", data.cloze or ""))
+    end)
+  end)
+end
+
+--- `:WhFlip`：揭开刚读或刚复习的答案，放进临时缓冲区。
+function M.flip()
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    cli.call({ "flip" }, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      cloze.clear()
+      show_text(data.answer or "")
+      notify("答案已揭开")
+    end)
+  end)
+end
+
+--- `:WhGrade again|hard|good|easy`
+function M.grade(rating)
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    cli.call({ "grade", rating }, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      notify(("%s 评 %s，下次 %s"):format(data.path or "", data.grade or rating, text(data.due)))
+    end)
+  end)
+end
+
 function M.setup(opts)
   opts = opts or {}
   cli.configure({ cmd = opts.cmd or "wh", root = nil })
@@ -221,8 +323,14 @@ function M.setup(opts)
     M.later(args.fargs[1] and tonumber(args.fargs[1]) or 1)
   end, "文火：推后 n 天", "?")
   command("WhDone", function() M.done() end, "文火：了结刚读那篇")
+  command("WhCard", function() M.card() end, "文火：把挖空收成卡片")
+  command("WhReview", function() M.review() end, "文火：复习一张卡片，答案先遮住")
+  command("WhFlip", function() M.flip() end, "文火：揭开答案")
+  command("WhGrade", function(args)
+    M.grade(args.fargs[1] or "")
+  end, "文火：给刚揭开的卡片打分", 1)
 
-  notify("装好了：:WhQueue :WhNext :WhCut :WhPoint :WhLater :WhDone")
+  notify("装好了：:WhQueue :WhNext :WhCut :WhPoint :WhLater :WhDone :WhCard :WhReview :WhFlip :WhGrade")
 end
 
 return M

@@ -127,13 +127,25 @@ test("read 写一行 id，保 CRLF，并把正文打出来", async () => {
   await invoke("init");
   const { code, text } = await invoke("read", "sub/某文.md");
   assert.equal(code, 0);
-  assert.match(text, /第一段。这句话要切开。/);
-  assert.equal(text.includes("=="), false);
+  assert.match(text, /第一段。==这句话要切开。==/);
 
   const after = await readFile(join(root, "sub", "某文.md"), "utf8");
   assert.match(after, /\r\nwh: "[0-9a-f]{8}"\r\n/);
   const withoutId = after.replace(/\r\nwh: "[0-9a-f]{8}"/, "");
   assert.equal(withoutId, CRLF_NOTE);
+});
+
+test("read 不吃行内代码里的 ==", async () => {
+  await invoke("init");
+  await writeFile(
+    join(root, "sub", "着色.md"),
+    "# 着色\n\n`src == dst`，以及 `Blend == One`\n\n```\nkeep == both ==\n```\n",
+    "utf8"
+  );
+  const { code, text } = await invoke("read", "sub/着色.md");
+  assert.equal(code, 0);
+  assert.match(text, /`src == dst`，以及 `Blend == One`/);
+  assert.match(text, /keep == both ==/);
 });
 
 test("point 在正文末尾写一行注释，再跑一次仍只有一行，并保 CRLF", async () => {
@@ -377,8 +389,20 @@ test("切片继承父条目的优先级，出生后父条目改了也不跟着�
   assert.equal(queue.entries[0]?.priority, 10);
 });
 
-test("extract --dry-run 不写文件", async () => {
+test("extract --dry-run 不写盘、不认领", async () => {
   await invoke("init");
+  const notePath = join(root, "sub", "某文.md");
+  const logPath = join(root, ".WenHuo", "readlog.ndjson");
+  const before = await readFile(notePath, "utf8");
+  const logBefore = await readFile(logPath, "utf8");
+  assert.equal(before.includes("wh:"), false);
+
+  const shown = await invoke("extract", "sub/某文.md", "--dry-run");
+  assert.equal(shown.code, 0);
+  assert.match(shown.text, /将要切 1 片（未写入）/);
+  assert.equal(await readFile(notePath, "utf8"), before);
+  assert.equal(await readFile(logPath, "utf8"), logBefore);
+
   const { text } = await invoke(
     "extract",
     "sub/某文.md",
@@ -388,6 +412,9 @@ test("extract --dry-run 不写文件", async () => {
   const parsed = JSON.parse(text);
   assert.equal(parsed.created.length, 1);
   assert.equal(parsed.dryRun, true);
+  assert.equal(parsed.parent, null);
+  assert.equal(await readFile(notePath, "utf8"), before);
+  assert.equal(await readFile(logPath, "utf8"), logBefore);
   const files = await readdir(join(root, "sub"), { recursive: true });
   assert.equal(
     files.some((name) => String(name).includes("切片-")),
@@ -395,10 +422,44 @@ test("extract --dry-run 不写文件", async () => {
   );
 });
 
+test("extract --dry-run 已认领的笔记不改文件", async () => {
+  await invoke("init");
+  await invoke("read", "sub/某文.md");
+  const notePath = join(root, "sub", "某文.md");
+  const logPath = join(root, ".WenHuo", "readlog.ndjson");
+  const before = await readFile(notePath, "utf8");
+  const logBefore = await readFile(logPath, "utf8");
+  const id = before.match(/wh: "([0-9a-f]{8})"/)?.[1];
+  assert.ok(id);
+  const { text } = await invoke(
+    "extract",
+    "sub/某文.md",
+    "--dry-run",
+    "--json"
+  );
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.parent, id);
+  assert.equal(parsed.dryRun, true);
+  assert.equal(await readFile(notePath, "utf8"), before);
+  assert.equal(await readFile(logPath, "utf8"), logBefore);
+});
+
+test("extract --dry-run 没有高亮时也不认领", async () => {
+  await invoke("init");
+  const notePath = join(root, "sub", "随笔.md");
+  const before = await readFile(notePath, "utf8");
+  const { code } = await invoke("extract", "sub/随笔.md", "--dry-run");
+  assert.equal(code, 1);
+  assert.equal(await readFile(notePath, "utf8"), before);
+});
+
 test("正文没有高亮时报错", async () => {
   await invoke("init");
   const { code } = await invoke("extract", "sub/随笔.md");
   assert.equal(code, 1);
+  // 真写入的命令仍先认领，哪怕随后发现没有高亮。
+  const after = await readFile(join(root, "sub", "随笔.md"), "utf8");
+  assert.match(after, /wh: "[0-9a-f]{8}"/);
 });
 
 test("今天切的切片次日才入队", async () => {
@@ -547,7 +608,15 @@ test("done 了结刚读那篇", async () => {
   await invoke("next");
   const { code, text } = await invoke("done", "--json");
   assert.equal(code, 0);
-  assert.equal(JSON.parse(text).retired, true);
+  const done = JSON.parse(text);
+  assert.equal(done.retired, true);
+  assert.equal(done.path, "sub/某文.md");
+
+  const retire = JSON.parse(
+    (await invoke("retire", "sub/随笔.md", "--json")).text
+  );
+  assert.equal(retire.retired, true);
+  assert.equal(retire.path, "sub/随笔.md");
 });
 
 test("later 默认推一天，也可指定天数", async () => {
@@ -680,6 +749,150 @@ test("doctor 报出非法日期，queue 不崩", async () => {
   assert.ok(dated);
   assert.match(dated.detail, /sub\/坏\.md（note0001）/);
   assert.match(dated.detail, /2026-02-31/);
+});
+
+test("挖空默认遮住，翻牌才看见，评分改下次出现", async () => {
+  await invoke("init");
+  const secret1 = "分散学习的答案";
+  const secret2 = "测试效应的答案";
+  await writeFile(
+    join(root, "sub", "挖空.md"),
+    `甲是 {{c1::${secret1}}}。乙是 {{c2::${secret2}}}。\n`,
+    "utf8"
+  );
+
+  const read = await invoke("read", "sub/挖空.md");
+  assert.equal(read.code, 0);
+  assert.equal(read.text.includes(secret1), false);
+  assert.equal(read.text.includes(secret2), false);
+  assert.match(read.text, /\[…\]/);
+  const disk = await readFile(join(root, "sub", "挖空.md"), "utf8");
+  assert.match(disk, new RegExp(secret1));
+
+  const early = await invokeCaptured("review");
+  assert.equal(early.code, 1);
+  assert.match(early.err, /没有该复习的卡片/);
+
+  const opened = await invoke("flip");
+  assert.equal(opened.code, 0);
+  assert.match(opened.text, new RegExp(secret1));
+  assert.match(opened.text, new RegExp(secret2));
+
+  const made = await invoke("card", "sub/挖空.md", "--json");
+  assert.equal(made.code, 0);
+  const cut = JSON.parse(made.text) as { created: string[] };
+  assert.equal(cut.created.length, 2);
+
+  const queue = await invoke("queue", "--json");
+  const entries = JSON.parse(queue.text).entries as Array<{ path: string }>;
+  assert.equal(
+    entries.some((entry) => entry.path.includes("卡片-")),
+    false
+  );
+
+  const tooSoon = await invokeCaptured("grade", "good");
+  assert.equal(tooSoon.code, 1);
+  assert.match(tooSoon.err, /先运行 wh review/);
+
+  const first = await invoke("review", "--json");
+  assert.equal(first.code, 0);
+  const face = JSON.parse(first.text) as {
+    cloze: string;
+    prompt: string;
+    revealed: boolean;
+  };
+  assert.equal(face.revealed, false);
+  const hidden = face.cloze === "c1" ? secret1 : secret2;
+  const sibling = face.cloze === "c1" ? secret2 : secret1;
+  assert.equal(face.prompt.includes(hidden), false);
+  assert.equal(face.prompt.includes(sibling), false);
+
+  const unflipped = await invokeCaptured("grade", "again");
+  assert.equal(unflipped.code, 1);
+  assert.match(unflipped.err, /先 wh flip/);
+
+  const answer = await invoke("flip", "--json");
+  assert.equal(answer.code, 0);
+  const revealed = JSON.parse(answer.text) as {
+    answer: string;
+    revealed: boolean;
+  };
+  assert.equal(revealed.revealed, true);
+  assert.equal(revealed.answer.includes(hidden), true);
+  assert.equal(revealed.answer.includes(sibling), false);
+
+  const again = await invoke("grade", "again", "--json");
+  assert.equal(again.code, 0);
+  const againBody = JSON.parse(again.text) as {
+    due: string;
+    intervalDays: number;
+    grade: string;
+  };
+  assert.equal(againBody.grade, "again");
+  assert.ok(againBody.intervalDays >= 1);
+  assert.ok(againBody.due > dayKey(Date.now()));
+
+  const second = await invoke("review", "--json");
+  assert.equal(second.code, 0);
+  const secondFace = JSON.parse(second.text) as {
+    cloze: string;
+    prompt: string;
+  };
+  assert.notEqual(secondFace.cloze, face.cloze);
+  const otherSecret = secondFace.cloze === "c1" ? secret1 : secret2;
+  assert.equal(secondFace.prompt.includes(otherSecret), false);
+  await invoke("flip");
+  const easy = await invoke("grade", "easy", "--json");
+  const easyBody = JSON.parse(easy.text) as {
+    intervalDays: number;
+    due: string;
+  };
+  assert.notEqual(easyBody.intervalDays, againBody.intervalDays);
+  assert.notEqual(easyBody.due, againBody.due);
+
+  const done = await invokeCaptured("review");
+  assert.equal(done.code, 1);
+  assert.match(done.err, /没有该复习的卡片/);
+
+  const cardPath = cut.created[0];
+  assert.ok(cardPath);
+  const refused = await invokeCaptured("read", cardPath);
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /这是卡片/);
+});
+
+test("围栏里的挖空不会被收成卡片", async () => {
+  await invoke("init");
+  await writeFile(
+    join(root, "sub", "示例.md"),
+    "```\n{{c1::不要收}}\n```\n",
+    "utf8"
+  );
+  await invoke("read", "sub/示例.md");
+  const made = await invokeCaptured("card");
+  assert.equal(made.code, 1);
+  assert.match(made.err, /没有挖空/);
+});
+
+test("同一编号的两个空收成一张卡", async () => {
+  await invoke("init");
+  await writeFile(
+    join(root, "sub", "多空.md"),
+    "{{c1::甲}} 与 {{c1::乙}}\n",
+    "utf8"
+  );
+  await invoke("read", "sub/多空.md");
+  const made = await invoke("card", "--json");
+  const cut = JSON.parse(made.text) as { created: string[] };
+  assert.equal(cut.created.length, 1);
+  const review = await invoke("review", "--json");
+  const face = JSON.parse(review.text) as { prompt: string };
+  assert.equal(face.prompt.includes("甲"), false);
+  assert.equal(face.prompt.includes("乙"), false);
+  const flip = await invoke("flip", "--json");
+  const answer = JSON.parse(flip.text) as { answer: string };
+  assert.equal(answer.answer.includes("甲"), true);
+  assert.equal(answer.answer.includes("乙"), true);
 });
 
 function shift(day: string, days: number): string {

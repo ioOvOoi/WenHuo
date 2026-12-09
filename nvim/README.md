@@ -54,6 +54,10 @@ require("wh").setup({
 | `:WhPoint`     | 把 `<!-- wh-point -->` 记在光标那一行之前                |
 | `:WhLater [n]` | 推后 n 天，默认 1                                        |
 | `:WhDone`      | 了结刚读那篇                                             |
+| `:WhCard`      | 把当前文件里已经写好的 `{{cN::}}` 收成卡片               |
+| `:WhReview`    | 复习一张到期卡片。题面在临时缓冲区里，答案不在           |
+| `:WhFlip`      | 揭开刚读或刚复习的答案，放进临时缓冲区                   |
+| `:WhGrade`     | 给刚揭开的卡片打分：`:WhGrade good`                      |
 
 建议的键位（插件不替你占键）：
 
@@ -64,7 +68,13 @@ vim.keymap.set("n", "<leader>wc", "<cmd>WhCut<CR>", { desc = "文火：切高亮
 vim.keymap.set("n", "<leader>wp", "<cmd>WhPoint<CR>", { desc = "文火：记阅读点" })
 vim.keymap.set("n", "<leader>wl", "<cmd>WhLater<CR>", { desc = "文火：推后一天" })
 vim.keymap.set("n", "<leader>wd", "<cmd>WhDone<CR>", { desc = "文火：了结" })
+vim.keymap.set("n", "<leader>wk", "<cmd>WhCard<CR>", { desc = "文火：收成卡片" })
+vim.keymap.set("n", "<leader>wr", "<cmd>WhReview<CR>", { desc = "文火：复习" })
+vim.keymap.set("n", "<leader>wf", "<cmd>WhFlip<CR>", { desc = "文火：翻牌" })
+vim.keymap.set("n", "<leader>wg", "<cmd>WhGrade good<CR>", { desc = "文火：评 good" })
 ```
+
+打开笔记时，缓冲区里的 `{{cN::答案}}` 会被遮成 `[…]`，文字本身不改。围栏和行内代码里的不遮。翻牌与评分走上面的命令，不在文件里把答案删掉再写回来。
 
 ## 两处需要知道的行为
 
@@ -85,8 +95,9 @@ nvim --headless --clean "+luafile nvim/selftest.lua"
 在仓库根执行。脚本自己造一片临时库（`$TMP` 下的随机目录）、自己写笔记、
 自己跑 `wh init`，跑完删掉。连跑两次结果一样，不需要预先准备任何东西。
 
-它跑 19 项检查：`queue` / `read` / `point --at` / `extract` / `later` 的 JSON、
-行号落在 frontmatter 里会报错、找不到笔记时报错、六个命令都注册了。**不碰真实 vault。**
+它跑 21 项检查：`queue` / `read` / `point --at` / `extract` / `later` / `done` 的 JSON
+（`done` 要带回路径，`:WhDone` 的提示用这个路径）、行号落在 frontmatter 里会报错、
+找不到笔记时报错、六个命令都注册了。**不碰真实 vault。**
 
 要指定目录就跑：
 

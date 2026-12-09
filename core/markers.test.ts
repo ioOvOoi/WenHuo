@@ -4,10 +4,15 @@ import {
   findReadPoint,
   MarkerError,
   normalizeQuoted,
+  clozeNumbers,
+  concealClozes,
   parseClozes,
   parseHighlights,
+  passageForCloze,
   READ_POINT,
   renderCloze,
+  revealCloze,
+  revealClozes,
   stripMarks,
   writeReadPoint,
 } from "./markers.ts";
@@ -87,10 +92,26 @@ test("同一行的行内代码不影响真高亮", () => {
   );
 });
 
-test("编号重复抛错，不会静默覆盖", () => {
-  assert.throws(
-    () => parseClozes("{{c1::甲}} 和 {{c1::乙}}"),
-    /挖空编号重复：c1/
+test("同一编号多次出现是一题多空", () => {
+  const marks = parseClozes("{{c1::甲}} 和 {{c1::乙}}");
+  assert.deepEqual(
+    marks.map((mark) => mark.text),
+    ["甲", "乙"]
+  );
+  assert.equal(marks[0]?.marker, "c1");
+  assert.equal(marks[1]?.marker, "c1");
+  assert.deepEqual(clozeNumbers("{{c1::甲}} 和 {{c1::乙}} 以及 {{c2::丙}}"), [
+    "c1",
+    "c2",
+  ]);
+});
+
+test("代码围栏和行内代码里的挖空不算", () => {
+  const text =
+    "真的 {{c1::答案}}。\n\n```\n{{c2::示例}}\n```\n\n语法写成 `{{c3::这样}}`。";
+  assert.deepEqual(
+    parseClozes(text).map((mark) => mark.marker),
+    ["c1"]
   );
 });
 
@@ -120,6 +141,34 @@ test("renderCloze 遮住目标，其余露出答案", () => {
   assert.ok(shown.includes("分散学习"));
   assert.ok(shown.includes("[…]"));
   assert.ok(shown.includes("测试效应"));
+  assert.equal(shown.includes("集中学习"), false);
+});
+
+test("concealClozes 不指定编号时全部遮住", () => {
+  const shown = concealClozes(SAMPLE);
+  assert.equal(shown.includes("集中学习"), false);
+  assert.equal(shown.includes("测试效应"), false);
+  assert.ok(shown.includes("[…]"));
+});
+
+test("revealClozes 只揭开挖空，高亮还在", () => {
+  assert.equal(
+    revealClozes(SAMPLE),
+    "间隔效应指的是 ==分散学习== 比 集中学习 记得更牢。另见 测试效应。"
+  );
+});
+
+test("passageForCloze 只带走含这个空的段落，标记都留着", () => {
+  const text =
+    "第一段，不要带走。\n\n第二段有 {{c1::答案}}，旁注 {{c2::别的}}。\n\n第三段。";
+  assert.equal(
+    passageForCloze(text, "c1"),
+    "第二段有 {{c1::答案}}，旁注 {{c2::别的}}。"
+  );
+});
+
+test("revealCloze 只揭开这一号，其余继续遮住", () => {
+  assert.equal(revealCloze("{{c1::甲}} 与 {{c2::乙}}", "c1"), "甲 与 […]");
 });
 
 test("stripMarks 去掉全部标记只留文字", () => {

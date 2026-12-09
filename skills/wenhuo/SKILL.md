@@ -1,6 +1,6 @@
 ---
 name: wenhuo
-description: 用户让你「读一点东西」「继续读」「看今天该读什么」「把那篇切了」「了结这篇」时使用；也用于操作一本已 init 的文火库（`.WenHuo/`）或读取 `wh ... --json`。不用于改 Markdown 正文、手写流水、自己算队列。
+description: 用户让你「读一点东西」「继续读」「看今天该读什么」「把那篇切了」「了结这篇」「挖空」「复习」「翻牌」「评分」时使用；也用于操作一本已 init 的文火库（`.WenHuo/`）或读取 `wh ... --json`。不用于改 Markdown 正文、手写流水、自己算队列，也不要用正文里有没有 {{cN::}} 去判断一篇是不是卡片。
 ---
 
 # 文火（wenhuo）
@@ -33,6 +33,8 @@ wh init --root <目录>      # 只建 .WenHuo/ 与两个空流水
 
 顺序是固定的：`wh` → `wh next` → `wh cut` → `wh done`（或 `wh later`）。
 
+挖空是另一条链，不替代上面这条：人在正文里写好 `{{c1::答案}}` 之后，`wh card` 收成卡片，`wh review` 看题面（答案不在输出里），`wh flip` 揭开，`wh grade again|hard|good|easy` 打分。没跑 `wh card` 之前，这篇仍是主题，`wh review` 不会因为正文里有标记就出题。阅读时人读输出会把空遮住，`--json` 的 read 仍不带正文。
+
 `wh cut` / `wh later` / `wh done` 的作用对象是**今天最后读的那篇**，不是队列第一条。先读、再切、再了结，不要跳步。
 
 ## 指定某一篇
@@ -47,7 +49,7 @@ wh retire <笔记>
 
 - 路径是库内相对路径，用 `/` 或 `\` 都行，`./` 前缀可省；只写文件名也行，但**同名会报错**，要求写全路径。
 - `priority` 给目录时默认只报不写，加 `--yes` 才落盘。
-- `extract` 有 `--one`（只切第一处）与 `--dry-run`（只报不写）。
+- `extract` 有 `--one`（只切第一处）与 `--dry-run`（只报不写：不建切片、不记流水、也不认领。未认领时 JSON 的 `parent` 为 `null`）。
 - `point` 不给 `--at` 就把阅读点放在**文件末尾**。之后 `wh read` 从它后面开始打，结果是空正文（实测：第 4 轮只打出标题，无正文）。所以要记位置就总是传 `--at`，传你读到的下文起始行。
 - 阅读点每篇只有一行，再记一次就是**挪位置**，不会多出第二行。
 
@@ -100,17 +102,21 @@ wh queue --json
 
 其余命令的键（每条都对得上 `cli/contract.ts` 的表）：
 
-| 命令               | 键                                                        |
-| ------------------ | --------------------------------------------------------- |
-| `init`             | `root` `created`                                          |
-| `read` / `next`    | `id` `path` `day` `reps` `due` `intervalDays`             |
-| `cut` / `extract`  | `parent` `created` `skipped` `dryRun`                     |
-| `later`            | `id` `path` `days` `due`                                  |
-| `point`            | `line` `path`                                             |
-| `priority`（单篇） | `id` `priority`                                           |
-| `priority`（目录） | `directory` `priority` `notes` `written`                  |
-| `done` / `retire`  | `id` `retired` `children`                                 |
-| `doctor`           | `root` `notes` `unclaimed` `articles` `slices` `findings` |
+| 命令               | 键                                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------------ |
+| `init`             | `root` `created`                                                                                 |
+| `read` / `next`    | `id` `path` `day` `reps` `due` `intervalDays`                                                    |
+| `cut` / `extract`  | `parent` `created` `skipped` `dryRun`                                                            |
+| `later`            | `id` `path` `days` `due`                                                                         |
+| `point`            | `line` `path`                                                                                    |
+| `priority`（单篇） | `id` `priority`                                                                                  |
+| `priority`（目录） | `directory` `priority` `notes` `written`                                                         |
+| `done` / `retire`  | `id` `path` `retired` `children`                                                                 |
+| `card`             | `parent` `created` `skipped`                                                                     |
+| `review`           | `id` `path` `cloze` `due` `reps` `intervalDays` `prompt` `revealed`（`prompt` 是题面，没有答案） |
+| `flip`             | `id` `path` `cloze` `answer` `revealed`                                                          |
+| `grade`            | `id` `path` `grade` `due` `intervalDays` `reps` `elapsed`                                        |
+| `doctor`           | `root` `notes` `unclaimed` `articles` `slices` `cards` `findings`                                |
 
 读一轮的真实输出：
 
@@ -206,7 +212,9 @@ wh queue --json
 - **不手写流水。** `.WenHuo/readlog.ndjson` 只追加，时间必须递增。手写会报「事件时间倒退」并锁死后续命令。
 - **不自己算队列。** 队列是派生结果，配额、到期日、优先级都由 `wh queue` 现算。不要读 `readlog.ndjson` 自己推。
 - **不在阅读与背卡路径里调模型。** 阅读、切片、了结这条链零 AI、零外网（SPEC 硬规则 1）。队列与正文都不经模型；模型由调用方决定，不写进库里。
-- **不手改正文。** 唯一允许你动的是 `wh point` 写的那行 `<!-- wh-point -->`；`==高亮==` 由人打，CLI 从不改它。
+- **不手改正文。** 唯一允许你动的是 `wh point` 写的那行 `<!-- wh-point -->`；`==高亮==` 与 `{{cN::}}` 由人打，CLI 从不改它们。
+- **不把有挖空标记的笔记当成卡片。** 身份来自 `wh card` 写入的 `card` 事件。要复习就跑命令，不要自己扫正文做队列。
+- **评分前先翻牌。** `wh grade` 在 `wh review` 之后、`wh flip` 之前会失败。这是故意的。
 - **不在仓库根或真实 vault 上跑写命令。** 验收用 `--root <临时目录>`，跑完删掉。
 
 ## 相关文档

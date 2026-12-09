@@ -12,7 +12,15 @@ import type {
   ReadEvent,
 } from "../core/journal.ts";
 import type { QueueCategory, QueueEntry } from "../core/queue.ts";
-import type { Note, Quota, TopicState } from "../core/types.ts";
+import type {
+  CardCut,
+  FlipFace,
+  GradeResult,
+  Note,
+  Quota,
+  ReviewFace,
+  TopicState,
+} from "../core/types.ts";
 
 export const COMMANDS = [
   "queue",
@@ -27,6 +35,10 @@ export const COMMANDS = [
   "retire",
   "doctor",
   "init",
+  "card",
+  "review",
+  "flip",
+  "grade",
 ] as const;
 
 type Exact<A extends string, B extends string> = [Exclude<A, B>] extends [never]
@@ -63,7 +75,15 @@ exact<QueueCategory, (typeof DEFERRED_FIELDS)[number]>(true);
 export const JSON_FIELDS = {
   init: ["created", "root"],
   queue: ["deferred", "entries", "quota", "today"],
-  doctor: ["articles", "findings", "notes", "root", "slices", "unclaimed"],
+  doctor: [
+    "articles",
+    "cards",
+    "findings",
+    "notes",
+    "root",
+    "slices",
+    "unclaimed",
+  ],
   finding: ["detail", "kind"],
   read: ["day", "due", "id", "intervalDays", "path", "reps"],
   next: ["day", "due", "id", "intervalDays", "path", "reps"],
@@ -73,8 +93,21 @@ export const JSON_FIELDS = {
   cut: ["created", "dryRun", "parent", "skipped"],
   priority: ["id", "priority"],
   priorityDirectory: ["directory", "notes", "priority", "written"],
-  retire: ["children", "id", "retired"],
-  done: ["children", "id", "retired"],
+  retire: ["children", "id", "path", "retired"],
+  done: ["children", "id", "path", "retired"],
+  card: ["created", "parent", "skipped"],
+  review: [
+    "cloze",
+    "due",
+    "id",
+    "intervalDays",
+    "path",
+    "prompt",
+    "reps",
+    "revealed",
+  ],
+  flip: ["answer", "cloze", "id", "path", "revealed"],
+  grade: ["due", "elapsed", "grade", "id", "intervalDays", "path", "reps"],
 } as const satisfies Record<
   (typeof COMMANDS)[number] | "finding" | "priorityDirectory",
   readonly string[]
@@ -111,8 +144,16 @@ coreName<
     : false
 >(true);
 coreName<
-  "id" | "retired" extends (typeof JSON_FIELDS.retire)[number] ? true : false
+  "id" | "path" | "retired" extends (typeof JSON_FIELDS.retire)[number]
+    ? "path" extends keyof Note
+      ? true
+      : false
+    : false
 >(true);
+exact<keyof ReviewFace, (typeof JSON_FIELDS.review)[number]>(true);
+exact<keyof FlipFace, (typeof JSON_FIELDS.flip)[number]>(true);
+exact<keyof GradeResult, (typeof JSON_FIELDS.grade)[number]>(true);
+exact<keyof CardCut, (typeof JSON_FIELDS.card)[number]>(true);
 
 /** `later --json` 的键。`due` 是推后之后的到期日。 */
 export const LATER_JSON_FIELDS = JSON_FIELDS.later;
