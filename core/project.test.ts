@@ -284,3 +284,44 @@ test("连续三次 again 成为顽固卡，一次 good 把连续计数归零", (
 test("没有事件的 id 不会出现在状态表里", () => {
   assert.equal(projectTopics([]).states.size, 0);
 });
+
+test("分诊的稍后不排队，丢弃是了结，再指派一条线不丢历史", () => {
+  const first = projectTopics([
+    {
+      kind: "triage",
+      at: at(1),
+      id: "a",
+      tier: "later",
+      from: null,
+    },
+    {
+      kind: "triage",
+      at: at(2),
+      id: "b",
+      tier: "drop",
+      from: null,
+    },
+    {
+      kind: "triage",
+      at: at(3),
+      id: "c",
+      tier: "now",
+      from: "2026-12-09",
+    },
+    { kind: "strand", at: at(4), name: "甲", quota: 2 },
+    { kind: "assign", at: at(5), id: "c", strand: "甲" },
+    { kind: "assign", at: at(6), id: "c", strand: "乙" },
+  ]);
+  assert.equal(first.states.get("a")?.held, true);
+  assert.equal(first.states.get("b")?.retired, true);
+  assert.equal(first.states.get("c")?.lead, true);
+  assert.equal(first.states.get("c")?.readableFrom, "2026-12-09");
+  assert.equal(first.states.get("c")?.strand, "乙");
+  assert.equal(first.strands.get("甲"), 2);
+  assert.equal(first.strands.get("乙"), 1);
+  const cleared = projectTopics([
+    { kind: "assign", at: at(1), id: "c", strand: "甲" },
+    { kind: "assign", at: at(2), id: "c", strand: "" },
+  ]);
+  assert.equal(cleared.states.get("c")?.strand, null);
+});

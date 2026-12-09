@@ -23,13 +23,13 @@ wh init --root <目录>      # 只建 .WenHuo/ 与两个空流水
 
 | 命令                   | 做什么                                     | 写入                   |
 | ---------------------- | ------------------------------------------ | ---------------------- |
-| `wh`                   | 看今日队列                                 | 零写入                 |
-| `wh queue [--limit N]` | 同上，可截断                               | 零写入                 |
+| `wh`                   | 看今日队列                                 | 投影不一致才写回       |
+| `wh queue [--limit N]` | 同上，可截断                               | 投影不一致才写回       |
 | `wh next`              | 下一条。文章记一轮阅读；到期卡片先遮住答案 | 一条 read，或一条 show |
 | `wh cut`               | 切刚读那篇的 `==高亮==`                    | 新文件 + 一条 extract  |
 | `wh later [天数]`      | 把刚读那篇推后，默认 1 天                  | 一条 postpone          |
 | `wh done`              | 了结刚读那篇                               | 一条 retire            |
-| `wh doctor`            | 体检：重复 id、缺父、坏行                  | 零写入                 |
+| `wh doctor`            | 体检：重复 id、缺父、坏行                  | 投影不一致才写回       |
 
 顺序是固定的：`wh` → `wh next` → `wh cut` → `wh done`（或 `wh later`）。
 
@@ -38,6 +38,19 @@ wh init --root <目录>      # 只建 .WenHuo/ 与两个空流水
 收成之后，到期卡片排在 `wh` / `wh next` 的最前面。题面先遮住答案，`wh flip` 揭开，`wh grade again|hard|good|easy` 打分。没翻牌不能评分。`wh review` 仍可单独抽一张。阅读时人读输出也会把空遮住，`--json` 的 read / next 仍不带正文。
 
 `wh cut` / `wh later` / `wh done` 的作用对象是**今天最后读的那篇**，不是队列第一条。先读、再切、再了结，不要跳步。
+
+遮挡、线、分诊也不走模型。阅读、翻牌、评分仍然只调 `wh`。
+
+| 命令                                               | 做什么                                                   |
+| -------------------------------------------------- | -------------------------------------------------------- |
+| `wh box <图片> <cN> <x> <y> <w> <h>`               | 在图片旁边的 json 里记一块框。四个数是 0 到 100 的百分比 |
+| `wh occlude <图片>`                                | 按框收成卡片。题面没有坐标。调度与挖空相同               |
+| `wh scan`                                          | 列出有图没 json、有遮挡 json 没图                        |
+| `wh strand <名字> [--quota N] [笔记]`              | 一条线每天最多 N 篇，缺省 1。一篇文章或切片至多一条线    |
+| `wh strand --off <笔记>`                           | 移出线                                                   |
+| `wh triage <now\|today\|week\|later\|drop> <笔记>` | 现在读 / 今天读 / 本周读 / 稍后 / 丢弃。不改正文         |
+
+`wh-due` 和 `wh-priority` 是流水的投影。不要手改后指望它说了算，下次 `wh` 会按流水盖回去并在 stderr 警告。不要把 `stability`、`difficulty`、`reps` 写进 frontmatter。阅读点仍是正文里的 `<!-- wh-point -->`。
 
 ## 指定某一篇
 
@@ -73,7 +86,8 @@ wh queue --json
   "quota": {
     "article": 10,
     "slice": 30,
-    "total": 40
+    "card": 20,
+    "total": 60
   },
   "entries": [
     {
@@ -120,6 +134,11 @@ wh queue --json
 | `flip`             | `id` `path` `cloze` `answer` `revealed`                                                                  |
 | `grade`            | `id` `path` `grade` `due` `intervalDays` `reps` `elapsed` `leech`                                        |
 | `doctor`           | `root` `notes` `unclaimed` `articles` `slices` `cards` `leeches` `findings`                              |
+| `box`              | `image` `cloze` `path`                                                                                   |
+| `occlude`          | `image` `parent` `created` `skipped` `preview`                                                           |
+| `scan`             | `missingJson` `missingImage` `invalid`                                                                   |
+| `strand`           | `name` `quota` `id` `path`（只声明配额时 `id` 与 `path` 为 null；`--off` 时 `name` 与 `quota` 为 null）  |
+| `triage`           | `id` `path` `tier` `from` `held` `retired`                                                               |
 
 读一轮的真实输出：
 

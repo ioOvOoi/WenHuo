@@ -27,8 +27,8 @@ if root == nil or root == "" then
 end
 root = root:gsub("\\", "/"):gsub("/+$", "")
 
--- 这批检查依赖的形状：正文里一处 ==高亮==；`read` 补完 frontmatter 之后
--- `# 甲` 落在第 4 行，第 5 行留给阅读点。
+-- 这批检查依赖的形状：正文里一处 ==高亮==。`read` 会补 frontmatter，
+-- 里面有 wh 与 wh-due 两行，所以 `# 甲` 落在第 5 行，第 6 行留给阅读点。
 local NOTE_TEXT = {
   "# 甲",
   "",
@@ -156,14 +156,14 @@ check(
 )
 
 -- 3. point --at 把标记插在指定行，并回 line。行号按文件算（frontmatter 也算）。
--- 此时 read 已给甲文.md 补过 frontmatter，正文从第 4 行开始。
+-- 此时 read 已写入 wh 与 wh-due，正文从第 5 行开始。
 ok, data, err = wait(function(cb)
-  cli.call({ "point", "甲文.md", "--at", "5" }, cb)
+  cli.call({ "point", "甲文.md", "--at", "6" }, cb)
 end)
-check("point 回 line", ok and data ~= nil and data.line == 5, err or (data and tostring(data.line)))
+check("point 回 line", ok and data ~= nil and data.line == 6, err or (data and tostring(data.line)))
 local lines = vim.fn.readfile(root .. "/甲文.md")
-check("标记落在第 5 行", vim.trim(lines[5] or "") == "<!-- wh-point -->", lines[5])
-check("第 4 行没动", vim.trim(lines[4] or "") == "# 甲", lines[4])
+check("标记落在第 6 行", vim.trim(lines[6] or "") == "<!-- wh-point -->", lines[6])
+check("第 5 行没动", vim.trim(lines[5] or "") == "# 甲", lines[5])
 
 -- 3b. 行号落在 frontmatter 里就报错，不写文件。
 ok, data, err = wait(function(cb)
@@ -245,6 +245,13 @@ check(
   vim.fn.maparg("<Leader>Wn", "n"):find("WhNext", 1, true) ~= nil
     and vim.fn.maparg("<Leader>Wk", "n"):find("WhCard", 1, true) ~= nil
     and vim.fn.maparg("<Leader>Wg", "n"):find("WhGrade good", 1, true) ~= nil
+    and vim.fn.maparg("<Leader>Ws", "n"):find("WhGrade hard", 1, true) ~= nil
+)
+check(
+  "Leader Wh 不评 hard",
+  vim.fn.maparg("<Leader>Wh", "n") == ""
+    and vim.fn.maparg("<Leader>Wh", "v") == ""
+    and vim.fn.maparg("<Leader>Wh", "x") == ""
 )
 
 -- 9. 挖空：缓冲区遮住、翻牌、评分。无界面，不写真实库。

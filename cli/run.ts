@@ -16,9 +16,14 @@ import {
   commandPoint,
   commandPriority,
   commandQueue,
+  commandOcclude,
   commandRead,
   commandRetire,
   commandReview,
+  commandScan,
+  commandStrand,
+  commandTriage,
+  commandBox,
 } from "./commands.ts";
 import { out, raw, setJsonMode } from "./render.ts";
 import { CliError } from "./store.ts";
@@ -37,6 +42,15 @@ const HELP = `文火 wh —— 把一本 Markdown 库变成一条可读完的队
   wh review [笔记]                  出示一张到期卡片，答案先遮住
   wh flip                           揭开刚读或刚复习的那篇的答案
   wh grade <again|hard|good|easy>   给刚揭开的卡片打分
+
+遮挡、线、分诊：
+  wh box <图片> <cN> <x> <y> <w> <h>  在图片旁边的 json 里记下一块框（百分比）
+  wh occlude <图片>                    按框收成卡片，调度与挖空相同
+  wh scan                              有图没 json、有 json 没图
+  wh strand <名字> [--quota N] [笔记]  声明线的每日配额，或把文章/切片放进线
+  wh strand --off <笔记>               移出线，历史保留
+  wh triage <now|today|week|later|drop> <笔记>
+                                       只改什么时候可读，不改正文
 
 指定某一篇：
   wh read <笔记>                    读指定一篇
@@ -81,7 +95,8 @@ function parse(argv: readonly string[]): Parsed {
       name === "help" ||
       name === "one" ||
       name === "dry-run" ||
-      name === "yes"
+      name === "yes" ||
+      name === "off"
     ) {
       flags.set(name, true);
       continue;
@@ -183,6 +198,46 @@ export const DISPATCH: Record<string, CommandHandler> = {
     commandGrade(
       cwd,
       need(parsed, 0, "again、hard、good 或 easy"),
+      rootOptions(parsed)
+    ),
+  box: (cwd, parsed) =>
+    commandBox(
+      cwd,
+      need(parsed, 0, "图片路径"),
+      need(parsed, 1, "遮挡编号，如 c1"),
+      parsed.positional.slice(2),
+      rootOptions(parsed)
+    ),
+  occlude: (cwd, parsed) =>
+    commandOcclude(cwd, need(parsed, 0, "图片路径"), rootOptions(parsed)),
+  scan: (cwd, parsed) => commandScan(cwd, rootOptions(parsed)),
+  strand: (cwd, parsed) => {
+    if (parsed.flags.has("off")) {
+      return commandStrand(cwd, undefined, undefined, {
+        off: need(parsed, 0, "笔记路径"),
+        ...rootOptions(parsed),
+      });
+    }
+    const quotaRaw = parsed.flags.get("quota");
+    const quota = typeof quotaRaw === "string" ? Number(quotaRaw) : undefined;
+    if (quota !== undefined && (!Number.isFinite(quota) || quota < 1)) {
+      throw new CliError("线的配额至少是 1。");
+    }
+    return commandStrand(
+      cwd,
+      need(parsed, 0, "线的名字"),
+      parsed.positional[1],
+      {
+        ...(quota === undefined ? {} : { quota }),
+        ...rootOptions(parsed),
+      }
+    );
+  },
+  triage: (cwd, parsed) =>
+    commandTriage(
+      cwd,
+      need(parsed, 0, "now、today、week、later 或 drop"),
+      need(parsed, 1, "笔记路径"),
       rootOptions(parsed)
     ),
 };

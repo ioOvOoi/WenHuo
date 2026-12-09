@@ -3,8 +3,8 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { dueCards } from "../core/cards.ts";
 import { addDays, dayKey, daysBetween } from "../core/day.ts";
 import { nextIntervalDays, nextMemory } from "../core/fsrs.ts";
@@ -21,12 +21,33 @@ import {
   writeReadPoint,
   type ReadPointMark,
 } from "../core/markers.ts";
-import { idLine, splitLines, splitNote, writeId } from "../core/frontmatter.ts";
-import type { Event } from "../core/journal.ts";
+import {
+  idLine,
+  readProjection,
+  splitLines,
+  splitNote,
+  writeId,
+  writeProjection,
+} from "../core/frontmatter.ts";
+import type { Event, TriageTier } from "../core/journal.ts";
+import {
+  boxError,
+  classifyMedia,
+  embeddedImage,
+  imageStem,
+  occlusionCloze,
+  occlusionHtml,
+  parseBoxes,
+  renderBoxes,
+  sidecarPath,
+  upsertBox,
+  type Box,
+} from "../core/occlusion.ts";
 import { buildQueue, type QueueEntry } from "../core/queue.ts";
 import { READ_GRADE, readTopic } from "../core/schedule.ts";
 import { childrenOf, validateTree } from "../core/tree.ts";
 import {
+  DEFAULT_PRIORITY,
   DEFAULT_QUOTA,
   LEECH_LAPSES,
   initialState,
@@ -100,6 +121,79 @@ async function ensureId(
   return id;
 }
 
+/**
+ * 把流水里的到期日和优先级投影回 frontmatter（ADR 0036）。
+ * 先有流水、后写文件。值没变就不碰文件。不写 stability / difficulty / reps。
+ * priorityAlways：这次是人改了优先级，即使仍是缺省值 50 也写一行。
+ */
+async function syncNote(
+  root: string,
+  notePath: string,
+  due: string | null,
+  priority: number,
+  options: { priorityAlways?: boolean; warn?: boolean } = {}
+): Promise<void> {
+  const absolute = join(root, notePath);
+  let before: string;
+  try {
+    before = await readFile(absolute, "utf8");
+  } catch {
+    return;
+  }
+  const current = readProjection(before);
+  const patch: { due?: string | null; priority?: number } = {};
+  if ((current.hasDue || due !== null) && current.due !== due) {
+    patch.due = due;
+    if (options.warn === true && current.hasDue) {
+      const shown = due === null ? "（无）" : due;
+      process.stderr.write(
+        `警告：${notePath} 的 wh-due 与流水不一致，已按流水改成 ${shown}\n`
+      );
+    }
+  }
+  const trackPriority =
+    options.priorityAlways === true ||
+    current.hasPriority ||
+    priority !== DEFAULT_PRIORITY;
+  if (trackPriority && current.priority !== priority) {
+    patch.priority = priority;
+    if (options.warn === true && current.hasPriority) {
+      process.stderr.write(
+        `警告：${notePath} 的 wh-priority 与流水不一致，已按流水改成 ${priority}\n`
+      );
+    }
+  }
+  if (patch.due === undefined && patch.priority === undefined) return;
+  const after = writeProjection(before, patch);
+  if (after === before) return;
+  await writeFile(absolute, after, "utf8");
+}
+
+/** 启动时按流水把不一致的投影写回去。未认领的笔记不动。 */
+async function syncLibrary(
+  root: string,
+  library: LoadedLibrary
+): Promise<void> {
+  const explicit = new Set<NoteId>();
+  for (const event of library.events) {
+    if (event.kind === "priority") explicit.add(event.id);
+  }
+  for (const note of library.notes) {
+    if (note.id === null) continue;
+    const card = library.projection.cards.get(note.id);
+    const state = library.projection.states.get(note.id);
+    if (!card && !state) continue;
+    const due = card ? card.due : (state?.due ?? null);
+    const priority = card
+      ? card.priority
+      : (state?.priority ?? DEFAULT_PRIORITY);
+    await syncNote(root, note.path, due, priority, {
+      priorityAlways: explicit.has(note.id),
+      warn: true,
+    });
+  }
+}
+
 export async function commandInit(
   cwd: string,
   flags: { root?: string } = {}
@@ -126,6 +220,7 @@ export async function commandQueue(
 ): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
+  await syncLibrary(root, library);
   const result = await queueFor(root, library);
   const day = today();
   const entries = flags.limit
@@ -206,6 +301,7 @@ export async function commandDoctor(
 ): Promise<number> {
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
+  await syncLibrary(root, library);
   const findings: Array<{ kind: string; detail: string }> = [];
 
   for (const problem of library.problems) {
@@ -328,6 +424,11 @@ async function readOnce(
     elapsed,
     grade: READ_GRADE,
   });
+  await syncNote(root, note.path, next.due, next.priority, {
+    priorityAlways: library.events.some(
+      (event) => event.kind === "priority" && event.id === id
+    ),
+  });
 
   if (isJson()) {
     emitJson({
@@ -405,6 +506,7 @@ async function queueFor(
     skip: new Set(library.projection.cards.keys()),
     cards: library.projection.cards,
     shownToday,
+    strandQuota: library.projection.strands,
   });
   return { entries: built.entries, deferred: built.deferred, fresh };
 }
@@ -506,7 +608,13 @@ export async function commandLater(
     days: rounded,
   });
   const state = library.projection.states.get(id) ?? initialState(id);
-  const due = state.due === null ? null : addDays(state.due, rounded);
+  const base = state.due ?? today();
+  const due = addDays(base, rounded);
+  await syncNote(root, note.path, due, state.priority, {
+    priorityAlways: library.events.some(
+      (event) => event.kind === "priority" && event.id === id
+    ),
+  });
   if (isJson()) {
     emitJson({ id, path: note.path, days: rounded, due });
     return 0;
@@ -514,9 +622,7 @@ export async function commandLater(
   if (collected.created.length > 0) {
     out(`收成 ${collected.created.length} 张卡片。下次 wh next 会先遮住答案。`);
   }
-  out(
-    `已推后 ${rounded} 天：${note.path}${due === null ? "" : `　下次 ${due}`}`
-  );
+  out(`已推后 ${rounded} 天：${note.path}　下次 ${due}`);
   return 0;
 }
 
@@ -620,6 +726,8 @@ export async function commandPriority(
         id,
         value: rounded,
       });
+      const due = library.projection.states.get(id)?.due ?? null;
+      await syncNote(root, note.path, due, rounded, { priorityAlways: true });
     }
     if (isJson()) {
       emitJson({
@@ -642,6 +750,8 @@ export async function commandPriority(
     id,
     value: rounded,
   });
+  const due = library.projection.states.get(id)?.due ?? null;
+  await syncNote(root, note.path, due, rounded, { priorityAlways: true });
   if (isJson()) emitJson({ id, priority: rounded });
   else out(`优先级 ${rounded}：${note.path}`);
   return 0;
@@ -787,6 +897,13 @@ export async function commandExtract(
     if (parentId === null) throw new CliError(`这篇还没有 id：${note.path}`);
     await mkdir(join(root, relativeFolder), { recursive: true });
     await writeFile(join(root, relative), text, "utf8");
+    const parentPriority =
+      library.projection.states.get(parentId)?.priority ?? DEFAULT_PRIORITY;
+    if (parentPriority !== DEFAULT_PRIORITY) {
+      await syncNote(root, relative, null, parentPriority, {
+        priorityAlways: true,
+      });
+    }
     await appendEvent(root, {
       kind: "extract",
       at,
@@ -1153,14 +1270,18 @@ export async function commandFlip(
   const note = noteById(library, current.id);
   const card = library.projection.cards.get(current.id);
   let answer: string;
-  try {
-    // 卡片只揭开这一号，别的空继续遮住。主题翻牌则全部揭开。
-    answer = card
-      ? revealCloze(note.body, card.cloze)
-      : revealClozes(note.body);
-  } catch (error) {
-    if (error instanceof MarkerError) throw new CliError(error.message);
-    throw error;
+  if (card && occlusionCloze(note.body) !== null) {
+    answer = await revealOcclusion(root, note, card.cloze);
+  } else {
+    try {
+      // 卡片只揭开这一号，别的空继续遮住。主题翻牌则全部揭开。
+      answer = card
+        ? revealCloze(note.body, card.cloze)
+        : revealClozes(note.body);
+    } catch (error) {
+      if (error instanceof MarkerError) throw new CliError(error.message);
+      throw error;
+    }
   }
   await appendEvent(root, {
     kind: "flip",
@@ -1235,6 +1356,11 @@ export async function commandGrade(
     grade: rating,
     elapsed,
   });
+  await syncNote(root, note.path, due, card.priority, {
+    priorityAlways: library.events.some(
+      (event) => event.kind === "priority" && event.id === show.id
+    ),
+  });
   const result: GradeResult = {
     id: show.id,
     path: note.path,
@@ -1252,6 +1378,424 @@ export async function commandGrade(
   out(`已评分 ${rating}：${note.path}　下次 ${due}（${intervalDays} 天后）`);
   if (leech) out("这张已经连续三次遗忘，是顽固卡。把它拆小，不要原样再背。");
   return 0;
+}
+
+const TIERS: Readonly<Record<string, TriageTier>> = {
+  now: "now",
+  现在: "now",
+  现在读: "now",
+  today: "today",
+  今天: "today",
+  今天读: "today",
+  week: "week",
+  本周: "week",
+  本周读: "week",
+  later: "later",
+  稍后: "later",
+  drop: "drop",
+  丢弃: "drop",
+};
+
+function parseTier(raw: string): TriageTier {
+  const tier = TIERS[raw];
+  if (tier === undefined) {
+    throw new CliError(
+      "分诊只能是 now、today、week、later、drop（或 现在读、今天读、本周读、稍后、丢弃）。"
+    );
+  }
+  return tier;
+}
+
+/** 分诊只改可读性：写一条 triage，不改正文（ADR 0013）。 */
+export async function commandTriage(
+  cwd: string,
+  tierRaw: string,
+  target: string,
+  flags: { root?: string } = {}
+): Promise<number> {
+  const tier = parseTier(tierRaw);
+  const root = flags.root ? flags.root : await requireRoot(cwd);
+  const library = await loadLibrary(root);
+  const note = findNote(library, target);
+  const id = await ensureId(root, library, note);
+  const state = library.projection.states.get(id) ?? initialState(id);
+  if (state.retired && tier !== "drop") {
+    throw new CliError("这篇已经了结。分诊不会把它重新排队。");
+  }
+  const absolute = join(root, note.path);
+  const before = await readFile(absolute, "utf8");
+  const bodyBefore = splitNote(before).body;
+  let from: string | null = null;
+  if (tier === "now" || tier === "today") from = today();
+  if (tier === "week") {
+    let weeks = 0;
+    for (const event of library.events) {
+      if (event.kind === "triage" && event.tier === "week") weeks += 1;
+    }
+    from = addDays(today(), weeks % 7);
+  }
+  await appendEvent(root, {
+    kind: "triage",
+    at: stamp(library),
+    id,
+    tier,
+    from,
+  });
+  const after = await readFile(absolute, "utf8");
+  if (splitNote(after).body !== bodyBefore) {
+    throw new CliError("分诊改到了正文。这一步只该认领或保持原样。");
+  }
+  const held = tier === "later";
+  const retired = tier === "drop" || state.retired;
+  if (isJson()) {
+    emitJson({ id, path: note.path, tier, from, held, retired });
+    return 0;
+  }
+  const when = from === null ? "不排队" : `从 ${from} 起可读`;
+  out(`已分诊 ${tier}：${note.path}　${when}`);
+  return 0;
+}
+
+export interface StrandFlags {
+  readonly root?: string;
+  readonly quota?: number;
+  readonly off?: string;
+}
+
+/** 声明线的配额，或把一篇文章 / 切片放进至多一条线（ADR 0009）。 */
+export async function commandStrand(
+  cwd: string,
+  name: string | undefined,
+  target: string | undefined,
+  flags: StrandFlags = {}
+): Promise<number> {
+  const root = flags.root ? flags.root : await requireRoot(cwd);
+  const library = await loadLibrary(root);
+  if (flags.off !== undefined) {
+    const note = findNote(library, flags.off);
+    const id = await ensureId(root, library, note);
+    if (library.projection.cards.has(id)) {
+      throw new CliError("卡片不进线。线只收文章和切片。");
+    }
+    await appendEvent(root, {
+      kind: "assign",
+      at: stamp(library),
+      id,
+      strand: "",
+    });
+    if (isJson()) emitJson({ name: null, quota: null, id, path: note.path });
+    else out(`已移出线：${note.path}`);
+    return 0;
+  }
+  const strandName = (name ?? "").trim();
+  if (strandName === "") throw new CliError("线要有名字。");
+  let at = stamp(library);
+  let quota = flags.quota ?? library.projection.strands.get(strandName) ?? 1;
+  if (!Number.isFinite(quota) || quota < 1) {
+    throw new CliError("线的配额至少是 1。");
+  }
+  quota = Math.round(quota);
+  if (flags.quota !== undefined || target === undefined) {
+    await appendEvent(root, {
+      kind: "strand",
+      at,
+      name: strandName,
+      quota,
+    });
+    at += 1;
+  }
+  let id: NoteId | null = null;
+  let path: string | null = null;
+  if (target !== undefined) {
+    const note = findNote(library, target);
+    id = await ensureId(root, library, note);
+    if (library.projection.cards.has(id)) {
+      throw new CliError("卡片不进线。线只收文章和切片。");
+    }
+    path = note.path;
+    await appendEvent(root, {
+      kind: "assign",
+      at,
+      id,
+      strand: strandName,
+    });
+  }
+  if (isJson()) emitJson({ name: strandName, quota, id, path });
+  else if (path === null) out(`线 ${strandName}　每天 ${quota} 条`);
+  else out(`已放入线 ${strandName}：${path}　每天 ${quota} 条`);
+  return 0;
+}
+
+async function resolveImage(root: string, target: string): Promise<string> {
+  const wanted = target.replace(/\\/g, "/").replace(/^\.\//, "");
+  try {
+    const info = await stat(join(root, wanted));
+    if (info.isFile()) return wanted;
+  } catch {
+    // 下面统一报找不到。
+  }
+  throw new CliError(`库里找不到这张图片：${target}`);
+}
+
+/** 在图片旁边的 json 里记下或改掉一块框（ADR 0024）。 */
+export async function commandBox(
+  cwd: string,
+  imageArg: string,
+  cloze: string,
+  raw: readonly string[],
+  flags: { root?: string } = {}
+): Promise<number> {
+  if (raw.length !== 4)
+    throw new CliError("框要四个数：x y w h，都是 0 到 100 的百分比。");
+  const [x, y, w, h] = raw.map(Number);
+  const box: Box = {
+    cloze,
+    x: x ?? Number.NaN,
+    y: y ?? Number.NaN,
+    w: w ?? Number.NaN,
+    h: h ?? Number.NaN,
+  };
+  const problem = boxError(box);
+  if (problem) throw new CliError(problem);
+  const root = flags.root ? flags.root : await requireRoot(cwd);
+  const image = await resolveImage(root, imageArg);
+  const path = sidecarPath(image);
+  let boxes: Box[] = [];
+  try {
+    boxes = parseBoxes(await readFile(join(root, path), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new CliError((error as Error).message);
+    }
+  }
+  const next = renderBoxes(upsertBox(boxes, box));
+  await writeFile(join(root, path), next, "utf8");
+  if (isJson()) emitJson({ image, cloze, path });
+  else out(`已记下框 ${cloze}：${path}`);
+  return 0;
+}
+
+function notesEmbedding(library: LoadedLibrary, imagePath: string): Note[] {
+  const name = basename(imagePath);
+  return library.notes.filter((note) => {
+    const embedded = embeddedImage(note.body);
+    if (!embedded) return false;
+    const normalized = embedded.replace(/\\/g, "/");
+    return (
+      normalized === imagePath ||
+      normalized === name ||
+      basename(normalized) === name
+    );
+  });
+}
+
+async function writePreview(
+  root: string,
+  imagePath: string,
+  boxes: readonly Box[],
+  reveal: string | null,
+  fileName: string
+): Promise<string> {
+  const dir = join(root, ".WenHuo", "preview");
+  await mkdir(dir, { recursive: true });
+  const src = relative(dir, join(root, imagePath)).split(sep).join("/");
+  const html = occlusionHtml(src, boxes, reveal);
+  const relativePath = `.WenHuo/preview/${fileName}`;
+  await writeFile(join(root, relativePath), html, "utf8");
+  return relativePath;
+}
+
+async function revealOcclusion(
+  root: string,
+  note: Note,
+  cloze: string
+): Promise<string> {
+  const embedded = embeddedImage(note.body);
+  if (!embedded) throw new CliError("这张遮挡卡没有图片。");
+  const imagePath = await findImage(root, note.path, embedded);
+  let boxes: Box[];
+  try {
+    boxes = parseBoxes(
+      await readFile(join(root, sidecarPath(imagePath)), "utf8")
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new CliError("找不到这张图旁边的遮挡 json。先 wh box。");
+    }
+    throw new CliError((error as Error).message);
+  }
+  const box = boxes.find((item) => item.cloze === cloze);
+  if (!box) throw new CliError(`json 里没有 ${cloze} 这块框。`);
+  const preview = await writePreview(
+    root,
+    imagePath,
+    boxes,
+    cloze,
+    `${note.id ?? cloze}.html`
+  );
+  return `${note.body.trim()}\n\n揭开 ${cloze}：左 ${box.x}%、上 ${box.y}%、宽 ${box.w}%、高 ${box.h}%。\n预览：${preview}\n`;
+}
+
+async function findImage(
+  root: string,
+  notePath: string,
+  embedded: string
+): Promise<string> {
+  const name = basename(embedded.replace(/\\/g, "/"));
+  const folder = dirname(notePath).replace(/\\/g, "/");
+  const parent = folder.includes("/")
+    ? folder.slice(0, folder.lastIndexOf("/"))
+    : ".";
+  const guesses = [
+    embedded.replace(/\\/g, "/"),
+    name,
+    folder === "." ? name : `${folder}/${name}`,
+    parent === "." ? name : `${parent}/${name}`,
+  ];
+  for (const guess of guesses) {
+    try {
+      const info = await stat(join(root, guess));
+      if (info.isFile()) return guess;
+    } catch {
+      // 换下一个猜法。
+    }
+  }
+  throw new CliError(`库里找不到遮挡卡上的图片：${name}`);
+}
+
+/**
+ * 按 json 里的框收成遮挡卡。每块一个编号，走和挖空同一套卡片与 FSRS。
+ */
+export async function commandOcclude(
+  cwd: string,
+  imageArg: string,
+  flags: { root?: string } = {}
+): Promise<number> {
+  const root = flags.root ? flags.root : await requireRoot(cwd);
+  const library = await loadLibrary(root);
+  const image = await resolveImage(root, imageArg);
+  let boxes: Box[];
+  try {
+    boxes = parseBoxes(await readFile(join(root, sidecarPath(image)), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new CliError("这张图还没有框。先 wh box。");
+    }
+    throw new CliError((error as Error).message);
+  }
+  if (boxes.length === 0) throw new CliError("json 里还没有框。");
+  const hosts = notesEmbedding(library, image);
+  if (hosts.length > 1) {
+    throw new CliError(
+      `有 ${hosts.length} 篇嵌入了这张图，请只留一篇：${hosts.map((n) => n.path).join("、")}`
+    );
+  }
+  const taken = allIds(library);
+  let parentPath: string;
+  let parentId: NoteId;
+  if (hosts.length === 1) {
+    const host = hosts[0] as Note;
+    parentPath = host.path;
+    parentId = await ensureId(root, library, host);
+  } else {
+    const stem = imageStem(image);
+    parentPath = join(dirname(image), `${stem}.md`).replace(/\\/g, "/");
+    const existing = library.notes.find((note) => note.path === parentPath);
+    if (existing) {
+      parentId = await ensureId(root, library, existing);
+    } else {
+      parentId = newId(taken);
+      taken.add(parentId);
+      const text = `---\n${idLine(parentId)}\n---\n\n![[${basename(image)}]]\n`;
+      await mkdir(join(root, dirname(parentPath)), { recursive: true });
+      await writeFile(join(root, parentPath), text, "utf8");
+    }
+  }
+  const have = new Set<string>();
+  for (const card of library.projection.cards.values()) {
+    if (card.parent === parentId) have.add(card.cloze);
+  }
+  const numbers = [...new Set(boxes.map((box) => box.cloze))];
+  const pending = numbers.filter((marker) => !have.has(marker));
+  const skipped = numbers.length - pending.length;
+  const stem = imageStem(image);
+  const folder = join(dirname(image), stem).replace(/\\/g, "/");
+  const created: string[] = [];
+  if (pending.length > 0) await mkdir(join(root, folder), { recursive: true });
+  let at = stamp(library);
+  for (const marker of pending) {
+    const id = newId(taken);
+    taken.add(id);
+    const path = `${folder}/卡片-${marker}-${id}.md`;
+    const text = `---\n${idLine(id)}\nwh-kind: card\n---\n\n![[${basename(image)}]]\n\n遮挡 ${marker}\n\n来源：[[${stem}]]\n`;
+    await writeFile(join(root, path), text, "utf8");
+    await appendEvent(root, {
+      kind: "card",
+      at,
+      parent: parentId,
+      child: id,
+      cloze: marker,
+    });
+    at += 1;
+    created.push(path);
+  }
+  const preview = await writePreview(root, image, boxes, null, `${stem}.html`);
+  if (isJson()) {
+    emitJson({ image, parent: parentId, created, skipped, preview });
+    return 0;
+  }
+  out(`收成 ${created.length} 张遮挡卡。预览：${preview}`);
+  for (const path of created) out(`  ${path}`);
+  if (skipped > 0) out(`跳过 ${skipped} 块已经是卡片的。`);
+  return 0;
+}
+
+/** 找出有图没 json、有遮挡 json 没图。不改文件。 */
+export async function commandScan(
+  cwd: string,
+  flags: { root?: string } = {}
+): Promise<number> {
+  const root = flags.root ? flags.root : await requireRoot(cwd);
+  const images: string[] = [];
+  const jsonFiles: { path: string; text: string }[] = [];
+  const imageExt = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
+
+  async function walk(dir: string): Promise<void> {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const path = relative(root, full).split(sep).join("/");
+      const ext = extname(entry.name).toLowerCase();
+      if (imageExt.has(ext)) images.push(path);
+      else if (ext === ".json") {
+        jsonFiles.push({ path, text: await readFile(full, "utf8") });
+      }
+    }
+  }
+
+  await walk(root);
+  const report = classifyMedia(images, jsonFiles);
+  if (isJson()) {
+    emitJson({
+      missingJson: report.missingJson,
+      missingImage: report.missingImage,
+      invalid: report.invalid,
+    });
+  } else {
+    out(`有图没 json：${report.missingJson.length}`);
+    for (const path of report.missingJson) out(`  ${path}`);
+    out(`有 json 没图：${report.missingImage.length}`);
+    for (const path of report.missingImage) out(`  ${path}`);
+    out(`json 读不出来：${report.invalid.length}`);
+    for (const path of report.invalid) out(`  ${path}`);
+  }
+  return report.missingImage.length > 0 || report.invalid.length > 0 ? 1 : 0;
 }
 
 /** 今天已经读过哪些 id。 */

@@ -121,6 +121,109 @@ export function splitNote(text: string): {
   };
 }
 
+const DUE_LINE = /^wh-due:[ \t]*(.*?)[ \t]*$/;
+const PRIORITY_LINE = /^wh-priority:[ \t]*(.*?)[ \t]*$/;
+
+/** frontmatter 里已经写着的到期日与优先级。没有这一行就是 null，并标 has。 */
+export interface StoredProjection {
+  readonly due: string | null;
+  readonly priority: number | null;
+  readonly hasDue: boolean;
+  readonly hasPriority: boolean;
+}
+
+function fieldValue(raw: string | undefined): string | null {
+  const value = unquote(raw ?? "");
+  return value === "" || value === "~" || value === "null" ? null : value;
+}
+
+/** 读出 `wh-due` 与 `wh-priority`。不改原文。 */
+export function readProjection(text: string): StoredProjection {
+  const lines = splitLines(text);
+  const end = fenceEnd(lines);
+  let due: string | null = null;
+  let priority: number | null = null;
+  let hasDue = false;
+  let hasPriority = false;
+  if (end === -1) return { due, priority, hasDue, hasPriority };
+  for (let i = 1; i < end; i++) {
+    const raw = (lines[i] as Line).text;
+    const dueMatch = DUE_LINE.exec(raw);
+    if (dueMatch) {
+      hasDue = true;
+      due = fieldValue(dueMatch[1]);
+    }
+    const priorityMatch = PRIORITY_LINE.exec(raw);
+    if (priorityMatch) {
+      hasPriority = true;
+      const value = fieldValue(priorityMatch[1]);
+      const parsed = value === null ? Number.NaN : Number(value);
+      priority = Number.isInteger(parsed) ? parsed : null;
+    }
+  }
+  return { due, priority, hasDue, hasPriority };
+}
+
+/**
+ * 写入 `wh-due` / `wh-priority`，返回新全文。
+ *
+ * `due` 为 null 表示删掉这一行；不传表示不动。
+ * `priority` 不传表示不动。
+ * 现有行的文字已经相同，或要删的行本来就没有，就返回原字符串。
+ * 行尾符、BOM、其余字节都保留（ADR 0036）。
+ */
+export function writeProjection(
+  text: string,
+  patch: { due?: string | null; priority?: number }
+): string {
+  let out = text;
+  if (patch.due !== undefined) {
+    out = writeField(
+      out,
+      DUE_LINE,
+      patch.due === null ? null : `wh-due: ${patch.due}`
+    );
+  }
+  if (patch.priority !== undefined) {
+    out = writeField(out, PRIORITY_LINE, `wh-priority: ${patch.priority}`);
+  }
+  return out;
+}
+
+function writeField(
+  text: string,
+  pattern: RegExp,
+  lineText: string | null
+): string {
+  const lines = splitLines(text);
+  const end = fenceEnd(lines);
+  const eol = dominantEol(lines);
+
+  if (end === -1) {
+    if (lineText === null) return text;
+    const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const rest = bom === "" ? text : text.slice(1);
+    return `${bom}---${eol}${lineText}${eol}---${eol}${rest}`;
+  }
+
+  for (let i = 1; i < end; i++) {
+    const line = lines[i] as Line;
+    if (!pattern.test(line.text)) continue;
+    if (lineText === null) {
+      return text.slice(0, line.start) + text.slice(line.end);
+    }
+    if (line.text === lineText) return text;
+    return (
+      text.slice(0, line.start) + lineText + line.eol + text.slice(line.end)
+    );
+  }
+
+  if (lineText === null) return text;
+  const close = lines[end] as Line;
+  const inserted = `${lineText}${close.eol === "" ? eol : close.eol}`;
+  return text.slice(0, close.start) + inserted + text.slice(close.start);
+}
+
 /**
  * 写入 `wh: <id>`，返回新全文。
  *

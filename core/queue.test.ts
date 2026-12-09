@@ -57,6 +57,7 @@ interface Args {
   readonly skip?: Set<string>;
   readonly cards?: Map<string, CardState>;
   readonly shownToday?: Set<string>;
+  readonly strandQuota?: Map<string, number>;
 }
 
 function paths(input: Args): string[] {
@@ -70,6 +71,7 @@ function paths(input: Args): string[] {
     ...(input.skip ? { skip: input.skip } : {}),
     ...(input.cards ? { cards: input.cards } : {}),
     ...(input.shownToday ? { shownToday: input.shownToday } : {}),
+    ...(input.strandQuota ? { strandQuota: input.strandQuota } : {}),
   }).entries.map((entry) => entry.path);
 }
 
@@ -239,6 +241,79 @@ test("到期卡片排在主题前面，未到期与今天已出示的不出现",
       shownToday: new Set(["card"]),
     }),
     ["art.md"]
+  );
+});
+
+test("稍后与还没到可读起始日的不进队列，现在读排在其他主题前", () => {
+  const notes = [note("后.md", "h"), note("现.md", "n"), note("普.md", "p")];
+  assert.deepEqual(
+    paths({
+      notes,
+      states: states(
+        st("h", { held: true, priority: 0 }),
+        st("n", { lead: true, priority: 90 }),
+        st("p", { priority: 10 })
+      ),
+    }),
+    ["现.md", "普.md"]
+  );
+  assert.deepEqual(
+    paths({
+      notes: [note("周.md", "w")],
+      states: states(st("w", { readableFrom: "2026-01-11" })),
+    }),
+    []
+  );
+});
+
+test("一条高优先级的线每天只占自己的配额", () => {
+  const notes = [
+    note("甲1.md", "a1"),
+    note("甲2.md", "a2"),
+    note("甲3.md", "a3"),
+    note("乙.md", "b"),
+  ];
+  const result = buildQueue({
+    notes,
+    states: states(
+      st("a1", { strand: "甲", priority: 0 }),
+      st("a2", { strand: "甲", priority: 1 }),
+      st("a3", { strand: "甲", priority: 2 }),
+      st("b", { priority: 80 })
+    ),
+    today: TODAY,
+    quota: quota(),
+    strandQuota: new Map([["甲", 1]]),
+  });
+  assert.deepEqual(
+    result.entries.map((entry) => entry.path),
+    ["甲1.md", "乙.md"]
+  );
+  assert.equal(result.deferred.article, 2);
+});
+
+test("两条线按名字交错，而不是先取完一条", () => {
+  const notes = [
+    note("甲1.md", "a1"),
+    note("甲2.md", "a2"),
+    note("乙1.md", "b1"),
+    note("乙2.md", "b2"),
+  ];
+  assert.deepEqual(
+    paths({
+      notes,
+      states: states(
+        st("a1", { strand: "甲", priority: 0 }),
+        st("a2", { strand: "甲", priority: 1 }),
+        st("b1", { strand: "乙", priority: 0 }),
+        st("b2", { strand: "乙", priority: 1 })
+      ),
+      strandQuota: new Map([
+        ["甲", 2],
+        ["乙", 2],
+      ]),
+    }),
+    ["乙1.md", "甲1.md", "乙2.md", "甲2.md"]
   );
 });
 

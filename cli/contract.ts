@@ -39,6 +39,11 @@ export const COMMANDS = [
   "review",
   "flip",
   "grade",
+  "box",
+  "occlude",
+  "scan",
+  "strand",
+  "triage",
 ] as const;
 
 type Exact<A extends string, B extends string> = [Exclude<A, B>] extends [never]
@@ -119,6 +124,11 @@ export const JSON_FIELDS = {
     "path",
     "reps",
   ],
+  box: ["cloze", "image", "path"],
+  occlude: ["created", "image", "parent", "preview", "skipped"],
+  scan: ["invalid", "missingImage", "missingJson"],
+  strand: ["id", "name", "path", "quota"],
+  triage: ["from", "held", "id", "path", "retired", "tier"],
 } as const satisfies Record<
   (typeof COMMANDS)[number] | "finding" | "priorityDirectory",
   readonly string[]

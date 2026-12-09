@@ -350,7 +350,9 @@ function M.setup(opts)
     { "<Leader>Wk", "<cmd>WhCard<CR>", "文火：收成卡片" },
     { "<Leader>Wf", "<cmd>WhFlip<CR>", "文火：翻牌" },
     { "<Leader>Wa", "<cmd>WhGrade again<CR>", "文火：评 again" },
-    { "<Leader>Wh", "<cmd>WhGrade hard<CR>", "文火：评 hard" },
+    -- `<Leader>Wh` 留给用户：普通模式和可视模式把当前词或选区包成 ==...==。
+    -- 用户的配置在 setup 之后才绑这个键，这里不能占用。
+    { "<Leader>Ws", "<cmd>WhGrade hard<CR>", "文火：评 hard（生疏）" },
     { "<Leader>Wg", "<cmd>WhGrade good<CR>", "文火：评 good" },
     { "<Leader>We", "<cmd>WhGrade easy<CR>", "文火：评 easy" },
   }

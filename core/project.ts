@@ -10,6 +10,7 @@ import { nextIntervalDays, nextMemory } from "./fsrs.ts";
 import type { Event, GradeEvent, ReadEvent } from "./journal.ts";
 import { READ_GRADE, scheduleRead } from "./schedule.ts";
 import {
+  DEFAULT_STRAND_QUOTA,
   LEECH_LAPSES,
   initialState,
   type CardState,
@@ -25,6 +26,8 @@ export interface Projection {
   readonly born: Map<NoteId, string>;
   /** 卡片。只来自 card 事件，评分在这上面推进。 */
   readonly cards: Map<NoteId, CardState>;
+  /** 线的名字 → 每日配额。 */
+  readonly strands: Map<string, number>;
 }
 
 function blankCard(
@@ -116,6 +119,7 @@ export function projectTopics(events: readonly Event[]): Projection {
   const states = new Map<NoteId, TopicState>();
   const born = new Map<NoteId, string>();
   const cards = new Map<NoteId, CardState>();
+  const strands = new Map<string, number>();
   // 评分若写在 card 事件之前，先攒着，等卡片出生再补上。
   const earlyGrades = new Map<NoteId, GradeEvent[]>();
 
@@ -203,10 +207,63 @@ export function projectTopics(events: readonly Event[]): Projection {
         cards.set(event.id, applyGrade(card, event));
         break;
       }
+      case "strand": {
+        const name = event.name.trim();
+        if (name === "") break;
+        const raw = Number(event.quota);
+        const quota = Number.isFinite(raw)
+          ? Math.max(1, Math.round(raw))
+          : DEFAULT_STRAND_QUOTA;
+        strands.set(name, quota);
+        break;
+      }
+      case "assign": {
+        const state = put(states, event.id);
+        const name = event.strand.trim();
+        states.set(event.id, { ...state, strand: name === "" ? null : name });
+        if (name !== "" && !strands.has(name)) {
+          strands.set(name, DEFAULT_STRAND_QUOTA);
+        }
+        break;
+      }
+      case "triage": {
+        const state = put(states, event.id);
+        const tier = event.tier as string;
+        if (tier === "drop") {
+          states.set(event.id, {
+            ...state,
+            retired: true,
+            held: false,
+            lead: false,
+            readableFrom: null,
+          });
+          const card = cards.get(event.id);
+          if (card) cards.set(event.id, { ...card, retired: true });
+          break;
+        }
+        if (tier === "later") {
+          states.set(event.id, {
+            ...state,
+            held: true,
+            lead: false,
+            readableFrom: null,
+          });
+          break;
+        }
+        if (tier === "now" || tier === "today" || tier === "week") {
+          states.set(event.id, {
+            ...state,
+            held: false,
+            lead: tier === "now",
+            readableFrom: event.from,
+          });
+        }
+        break;
+      }
     }
   }
 
-  return { states, born, cards };
+  return { states, born, cards, strands };
 }
 
 /** 某个 id 最近一轮阅读事件的日期，没有返回 null。 */

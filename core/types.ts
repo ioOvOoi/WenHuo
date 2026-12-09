@@ -51,6 +51,14 @@ export interface TopicState {
   readonly stabilityFast: number | null;
   /** FSRS-7 的难度。 */
   readonly difficulty: number | null;
+  /** 稍后：不进队列，直到再分诊提升（ADR 0013）。 */
+  readonly held: boolean;
+  /** 可读起始日。晚于今天不进队列。null 表示不设这道门。 */
+  readonly readableFrom: string | null;
+  /** 现在读：排在其他主题前面，仍在到期卡片之后（ADR 0013）。 */
+  readonly lead: boolean;
+  /** 所属的线。至多一条，null 表示不在任何线里（ADR 0009）。 */
+  readonly strand: string | null;
 }
 
 /** 每日配额。文章、切片、卡片三个分项，加一条总量。 */
@@ -83,8 +91,15 @@ export function initialState(id: NoteId): TopicState {
     stability: null,
     stabilityFast: null,
     difficulty: null,
+    held: false,
+    readableFrom: null,
+    lead: false,
+    strand: null,
   };
 }
+
+/** 线没有单独声明配额时，每天只放一条，避免一条线占满队列。 */
+export const DEFAULT_STRAND_QUOTA = 1;
 
 /** 文章还是切片，由有没有父决定。卡片不走这条，见 CardState。 */
 export function kindOf(state: TopicState): "article" | "slice" {

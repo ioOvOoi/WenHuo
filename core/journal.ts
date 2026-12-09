@@ -9,6 +9,9 @@
 
 import type { Grade, NoteId } from "./types.ts";
 
+/** 分诊五档。前三档带可读起始日，稍后先按住，丢弃是了结（ADR 0013）。 */
+export type TriageTier = "now" | "today" | "week" | "later" | "drop";
+
 export const REVLOG = "revlog.ndjson";
 export const READLOG = "readlog.ndjson";
 
@@ -109,6 +112,34 @@ export interface FlipEvent {
   readonly day: string;
 }
 
+/** 声明一条线的每日配额。再指派只换归属，不删这条历史（ADR 0009）。 */
+export interface StrandEvent {
+  readonly kind: "strand";
+  readonly at: number;
+  readonly name: string;
+  readonly quota: number;
+}
+
+/** 把一篇文章或切片放进一条线。strand 为空表示移出，历史仍在。 */
+export interface AssignEvent {
+  readonly kind: "assign";
+  readonly at: number;
+  readonly id: NoteId;
+  readonly strand: string;
+}
+
+/**
+ * 分诊。`from` 是当时算好的可读起始日，重放不再问「今天」。
+ * 稍后与丢弃的 from 为 null。
+ */
+export interface TriageEvent {
+  readonly kind: "triage";
+  readonly at: number;
+  readonly id: NoteId;
+  readonly tier: TriageTier;
+  readonly from: string | null;
+}
+
 export type Event =
   | ReadEvent
   | ExtractEvent
@@ -119,7 +150,10 @@ export type Event =
   | GradeEvent
   | CardEvent
   | ShowEvent
-  | FlipEvent;
+  | FlipEvent
+  | StrandEvent
+  | AssignEvent
+  | TriageEvent;
 
 export function fileFor(event: Event): typeof REVLOG | typeof READLOG {
   return event.kind === "grade" ? REVLOG : READLOG;

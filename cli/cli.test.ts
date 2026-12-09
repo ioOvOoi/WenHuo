@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { dayKey } from "../core/day.ts";
+import { addDays, dayKey } from "../core/day.ts";
 import type { Event } from "../core/journal.ts";
 import { parseNdjson } from "../core/log.ts";
 import { projectTopics } from "../core/project.ts";
@@ -131,8 +131,13 @@ test("read 写一行 id，保 CRLF，并把正文打出来", async () => {
 
   const after = await readFile(join(root, "sub", "某文.md"), "utf8");
   assert.match(after, /\r\nwh: "[0-9a-f]{8}"\r\n/);
-  const withoutId = after.replace(/\r\nwh: "[0-9a-f]{8}"/, "");
-  assert.equal(withoutId, CRLF_NOTE);
+  assert.match(after, /\r\nwh-due: \d{4}-\d{2}-\d{2}\r\n/);
+  assert.equal(after.includes("wh-priority"), false);
+  assert.equal(after.includes("stability"), false);
+  const withoutState = after
+    .replace(/\r\nwh: "[0-9a-f]{8}"/, "")
+    .replace(/\r\nwh-due: \d{4}-\d{2}-\d{2}/, "");
+  assert.equal(withoutState, CRLF_NOTE);
 });
 
 test("read 不吃行内代码里的 ==", async () => {
@@ -527,7 +532,7 @@ test("priority 的目录形式会给整批认领", async () => {
   await invoke("init");
   await invoke("priority", "sub", "30", "--yes");
   const note = await readFile(join(root, "sub", "随笔.md"), "utf8");
-  assert.match(note, /^---\nwh: "[0-9a-f]{8}"\n---\n/);
+  assert.match(note, /^---\nwh: "[0-9a-f]{8}"\nwh-priority: 30\n---\n/);
 });
 
 test("priority 拒绝不存在的目录", async () => {
@@ -980,6 +985,177 @@ test("阅读流水把这一轮记成 good", async () => {
   if (read.kind !== "read") return;
   assert.equal(read.grade, "good");
   assert.equal(read.elapsed, 0);
+});
+
+test("手改的到期日会被流水盖回，第二次值没变就不再改文件", async () => {
+  await invoke("init");
+  await invoke("read", "sub/某文.md");
+  const file = join(root, "sub", "某文.md");
+  const written = await readFile(file, "utf8");
+  const due = written.match(/wh-due: (\d{4}-\d{2}-\d{2})/)?.[1];
+  assert.ok(due);
+  await writeFile(
+    file,
+    written.replace(`wh-due: ${due}`, "wh-due: 1999-01-01"),
+    "utf8"
+  );
+  const repaired = await invokeCaptured("queue");
+  assert.match(repaired.err, /警告：sub\/某文.md 的 wh-due/);
+  const after = await readFile(file, "utf8");
+  assert.match(after, new RegExp(`wh-due: ${due}`));
+  assert.equal(after.includes("1999-01-01"), false);
+  assert.equal(after.includes("stability"), false);
+  assert.equal(after.includes("difficulty"), false);
+  assert.equal(after.includes("\nreps:"), false);
+  await invoke("queue");
+  assert.equal(await readFile(file, "utf8"), after);
+});
+
+test("投影保留 BOM，正文一个字不动", async () => {
+  await invoke("init");
+  await writeFile(join(root, "sub", "bom.md"), "\uFEFF正文保持\n", "utf8");
+  await invoke("read", "sub/bom.md");
+  const text = await readFile(join(root, "sub", "bom.md"), "utf8");
+  assert.equal(text.startsWith("\uFEFF"), true);
+  assert.match(text, /wh-due: \d{4}-\d{2}-\d{2}/);
+  assert.equal(text.endsWith("正文保持\n"), true);
+});
+
+test("分诊只改可读性，稍后不排队，丢弃仍留着文件", async () => {
+  await invoke("init");
+  const original = await readFile(join(root, "sub", "随笔.md"), "utf8");
+  const later = JSON.parse(
+    (await invoke("triage", "稍后", "sub/随笔.md", "--json")).text
+  ) as { held: boolean; from: null };
+  assert.equal(later.held, true);
+  assert.equal(later.from, null);
+  const claimed = await readFile(join(root, "sub", "随笔.md"), "utf8");
+  assert.equal(claimed.endsWith(original), true);
+  const held = JSON.parse((await invoke("queue", "--json")).text) as {
+    entries: Array<{ path: string }>;
+  };
+  assert.equal(
+    held.entries.some((entry) => entry.path === "sub/随笔.md"),
+    false
+  );
+
+  await invoke("triage", "now", "sub/随笔.md");
+  const now = JSON.parse((await invoke("queue", "--json")).text) as {
+    entries: Array<{ path: string }>;
+  };
+  assert.equal(now.entries[0]?.path, "sub/随笔.md");
+
+  const today = dayKey(Date.now());
+  const first = JSON.parse(
+    (await invoke("triage", "week", "sub/某文.md", "--json")).text
+  ) as { from: string };
+  const second = JSON.parse(
+    (await invoke("triage", "week", "sub/随笔.md", "--json")).text
+  ) as { from: string };
+  assert.equal(first.from, today);
+  assert.equal(second.from, addDays(today, 1));
+
+  await invoke("triage", "drop", "sub/随笔.md");
+  const dropped = JSON.parse((await invoke("queue", "--json")).text) as {
+    entries: Array<{ path: string }>;
+  };
+  assert.equal(
+    dropped.entries.some((entry) => entry.path === "sub/随笔.md"),
+    false
+  );
+  const kept = await readFile(join(root, "sub", "随笔.md"), "utf8");
+  assert.match(kept, /没有 frontmatter/);
+});
+
+test("一条线每天只放自己的配额，另一篇仍能进来", async () => {
+  await invoke("init");
+  await writeFile(join(root, "sub", "甲1.md"), "一\n", "utf8");
+  await writeFile(join(root, "sub", "甲2.md"), "二\n", "utf8");
+  await writeFile(join(root, "sub", "甲3.md"), "三\n", "utf8");
+  await invoke("priority", "sub/甲1.md", "0");
+  await invoke("priority", "sub/甲2.md", "1");
+  await invoke("priority", "sub/甲3.md", "2");
+  await invoke("strand", "长文", "--quota", "1");
+  await invoke("strand", "长文", "sub/甲1.md");
+  await invoke("strand", "长文", "sub/甲2.md");
+  await invoke("strand", "长文", "sub/甲3.md");
+  const queue = JSON.parse((await invoke("queue", "--json")).text) as {
+    entries: Array<{ path: string }>;
+  };
+  const mine = queue.entries.filter((entry) => entry.path.startsWith("sub/甲"));
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0]?.path, "sub/甲1.md");
+  assert.equal(
+    queue.entries.some((entry) => entry.path === "sub/随笔.md"),
+    true
+  );
+});
+
+test("遮挡能框住、翻开、评分，并且和挖空用同一档间隔", async () => {
+  await invoke("init");
+  await writeFile(
+    join(root, "sub", "空.md"),
+    "间隔效应是 {{c1::分散}}。\n",
+    "utf8"
+  );
+  await invoke("card", "sub/空.md");
+  await invoke("review");
+  await invoke("flip");
+  const cloze = JSON.parse((await invoke("grade", "good", "--json")).text) as {
+    intervalDays: number;
+  };
+
+  await writeFile(join(root, "sub", "图.png"), "png", "utf8");
+  const boxed = await invoke(
+    "box",
+    "sub/图.png",
+    "c1",
+    "10",
+    "20",
+    "30",
+    "15",
+    "--json"
+  );
+  assert.equal(boxed.code, 0);
+  const made = JSON.parse(
+    (await invoke("occlude", "sub/图.png", "--json")).text
+  ) as {
+    created: string[];
+    preview: string;
+  };
+  assert.equal(made.created.length, 1);
+  const cardPath = made.created[0] as string;
+  const card = await readFile(join(root, cardPath), "utf8");
+  assert.equal(card.includes("10%"), false);
+  assert.match(card, /遮挡 c1/);
+  const preview = await readFile(join(root, made.preview), "utf8");
+  assert.equal(preview.includes("http"), false);
+
+  const queue = JSON.parse((await invoke("queue", "--json")).text) as {
+    entries: Array<{ path: string; category: string }>;
+  };
+  assert.equal(queue.entries[0]?.category, "card");
+  assert.equal(queue.entries[0]?.path, cardPath);
+
+  const review = JSON.parse((await invoke("review", "--json")).text) as {
+    prompt: string;
+    revealed: boolean;
+  };
+  assert.equal(review.revealed, false);
+  assert.equal(review.prompt.includes("10%"), false);
+  const flip = JSON.parse((await invoke("flip", "--json")).text) as {
+    answer: string;
+  };
+  assert.match(flip.answer, /左 10%/);
+  const graded = JSON.parse((await invoke("grade", "good", "--json")).text) as {
+    intervalDays: number;
+    due: string;
+  };
+  assert.equal(graded.intervalDays, cloze.intervalDays);
+  const projected = await readFile(join(root, cardPath), "utf8");
+  assert.match(projected, new RegExp(`wh-due: ${graded.due}`));
+  assert.equal(projected.includes("stability"), false);
+  assert.equal(projected.includes("10%"), false);
 });
 
 function shift(day: string, days: number): string {

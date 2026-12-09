@@ -136,6 +136,32 @@ test("每条命令的 --json 键与契约表一致，少一个多一个都红", 
     assert.equal(grade.code, 0);
     expectKeys(grade.body, JSON_FIELDS.grade);
 
+    await writeFile(join(dir, "图.png"), "png", "utf8");
+    const box = await json(dir, [
+      "box",
+      "图.png",
+      "c1",
+      "10",
+      "20",
+      "30",
+      "15",
+    ]);
+    assert.equal(box.code, 0);
+    expectKeys(box.body, JSON_FIELDS.box);
+    const occlude = await json(dir, ["occlude", "图.png"]);
+    assert.equal(occlude.code, 0);
+    expectKeys(occlude.body, JSON_FIELDS.occlude);
+    const scan = await json(dir, ["scan"]);
+    assert.equal(scan.code, 0);
+    expectKeys(scan.body, JSON_FIELDS.scan);
+    const strand = await json(dir, ["strand", "甲", "某文.md", "--quota", "1"]);
+    assert.equal(strand.code, 0);
+    expectKeys(strand.body, JSON_FIELDS.strand);
+    await writeFile(join(dir, "分诊.md"), "新来的。\n", "utf8");
+    const triage = await json(dir, ["triage", "today", "分诊.md"]);
+    assert.equal(triage.code, 0);
+    expectKeys(triage.body, JSON_FIELDS.triage);
+
     await json(bad, ["init"]);
     await writeFile(join(bad, ".WenHuo", "readlog.ndjson"), "坏\n", "utf8");
     const ill = await json(bad, ["doctor"]);
