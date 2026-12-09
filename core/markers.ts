@@ -2,9 +2,10 @@
  * 切片正文里的标记解析。ADR 0023。
  *
  * `==文字==`  高亮，只是标注，不生成卡片。
- * `{{cN::文字}}` 挖空，生成一张编号为 cN 的卡片。
+ * `{{cN::文字}}` 挖空。同一个 N 出现多次是一题多空，合起来一张卡（ADR 0043）。
  *
  * 不做嵌套：`{{c1::外 {{c2::内}}}}` 视为两处未闭合，报错。
+ * 代码围栏与行内代码里的挖空不算，避免把语法示例收成卡片。
  *
  * 另外管阅读点那一行 `<!-- wh-point -->`（ADR 0042）：它标位置不标内容，
  * 读写都在原始字节上做，保留 CRLF/LF/CR 与 BOM。
@@ -33,19 +34,23 @@ export class MarkerError extends Error {
 const CLOZE_OPEN = /\{\{(c\d+)::/g;
 const HIGHLIGHT = /==([^=]+)==/g;
 
-/** 取出全部挖空标记，按出现顺序。编号重复或未闭合都抛错。 */
+/**
+ * 取出全部挖空标记，按出现顺序。
+ * 同一编号可以出现多次（一题多空）。未闭合、嵌套、空内容抛错。
+ * 代码围栏与行内代码里的不算。
+ */
 export function parseClozes(text: string): ClozeMark[] {
   const marks: ClozeMark[] = [];
-  const seen = new Set<string>();
+  const fences = fencedRanges(text);
+  const code = inlineCodeRanges(text);
 
   CLOZE_OPEN.lastIndex = 0;
   for (let m = CLOZE_OPEN.exec(text); m !== null; m = CLOZE_OPEN.exec(text)) {
     const marker = m[1];
     if (marker === undefined) continue;
-    if (seen.has(marker)) {
-      throw new MarkerError(`挖空编号重复：${marker}`);
+    if (isFenced({ start: m.index }, fences) || isInside(m.index, code)) {
+      continue;
     }
-    seen.add(marker);
 
     const bodyStart = m.index + m[0].length;
     // 从正文起点找到配对的 `}}`，中间不允许再出现 `{{`。
@@ -180,6 +185,92 @@ function fencedRanges(text: string): Array<readonly [number, number]> {
   return ranges;
 }
 
+/** 这篇里出现过的挖空编号，按第一次出现的顺序，同一编号只留一次。 */
+export function clozeNumbers(text: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const mark of parseClozes(text)) {
+    if (seen.has(mark.marker)) continue;
+    seen.add(mark.marker);
+    out.push(mark.marker);
+  }
+  return out;
+}
+
+const DEFAULT_HOLE = "[…]";
+
+/**
+ * 遮住挖空。不传 target 时全部遮住；传了就只遮那一号，其余露出答案。
+ * 遮住的是计算出来的题面，不改原文。
+ */
+export function concealClozes(
+  text: string,
+  target?: string,
+  hole = DEFAULT_HOLE
+): string {
+  const ordered = [...parseClozes(text)].sort((a, b) => b.start - a.start);
+  let out = text;
+  for (const mark of ordered) {
+    const hide = target === undefined || mark.marker === target;
+    const replacement = hide ? hole : mark.text;
+    out = out.slice(0, mark.start) + replacement + out.slice(mark.end);
+  }
+  return out;
+}
+
+/** 揭开全部挖空，只留答案文字。高亮原样留下。 */
+export function revealClozes(text: string): string {
+  const ordered = [...parseClozes(text)].sort((a, b) => b.start - a.start);
+  let out = text;
+  for (const mark of ordered) {
+    out = out.slice(0, mark.start) + mark.text + out.slice(mark.end);
+  }
+  return out;
+}
+
+/**
+ * 揭开某一号，其余编号继续遮住。
+ * 复习 c1 时不能把 c2 的答案一并写出来。
+ */
+export function revealCloze(
+  text: string,
+  marker: string,
+  hole = DEFAULT_HOLE
+): string {
+  const ordered = [...parseClozes(text)].sort((a, b) => b.start - a.start);
+  let out = text;
+  for (const mark of ordered) {
+    const replacement = mark.marker === marker ? mark.text : hole;
+    out = out.slice(0, mark.start) + replacement + out.slice(mark.end);
+  }
+  return out;
+}
+
+/**
+ * 一张卡要带走的那段话：含这个编号的段落，标记原样留下。
+ * 段落以空行分开。找不到段落时用整篇正文。
+ */
+export function passageForCloze(text: string, marker: string): string {
+  const marks = parseClozes(text).filter((mark) => mark.marker === marker);
+  if (marks.length === 0) {
+    throw new MarkerError(`没有这个挖空：${marker}`);
+  }
+  const blocks: Array<{ start: number; end: number }> = [];
+  const gap = /\r?\n[ \t]*\r?\n/g;
+  let start = 0;
+  for (let found = gap.exec(text); found !== null; found = gap.exec(text)) {
+    blocks.push({ start, end: found.index });
+    start = found.index + found[0].length;
+  }
+  blocks.push({ start, end: text.length });
+  const hit = blocks.filter((block) =>
+    marks.some((mark) => mark.start >= block.start && mark.start < block.end)
+  );
+  const from = hit[0]?.start ?? 0;
+  const to = hit[hit.length - 1]?.end ?? text.length;
+  return text.slice(from, to).trim();
+}
+
 /**
  * 把切片正文变成「填空后」的样子：遮住某一张卡，其余卡片露出答案。
  * 用于终端复习。
@@ -187,12 +278,9 @@ function fencedRanges(text: string): Array<readonly [number, number]> {
 export function renderCloze(
   text: string,
   target: string,
-  hole = "[…]"
+  hole = DEFAULT_HOLE
 ): string {
-  return text.replace(
-    /\{\{(c\d+)::([\s\S]*?)\}\}/g,
-    (_all, marker: string, body: string) => (marker === target ? hole : body)
-  );
+  return concealClozes(text, target, hole);
 }
 
 /**

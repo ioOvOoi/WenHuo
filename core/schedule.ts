@@ -1,7 +1,7 @@
 /**
  * 阅读排程：只有一条公式，A-Factor 固定（ADR 0029）。
  *
- * 卡片走 FSRS，那套在 core/fsrs.ts，阶段 1 没有调用者。
+ * 卡片走 FSRS，重放在 core/project.ts，复习命令在 cli。
  */
 
 import { addDays } from "./day.ts";
@@ -21,7 +21,7 @@ export interface Transition {
 export function readTopic(
   state: TopicState,
   day: string,
-  aFactor: number = DEFAULT_A_FACTOR,
+  aFactor: number = DEFAULT_A_FACTOR
 ): Transition {
   const intervalBefore = state.intervalDays;
   const interval = nextInterval(intervalBefore, aFactor);

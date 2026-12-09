@@ -35,6 +35,8 @@ export interface QueueInput {
   readonly readToday?: ReadonlySet<NoteId>;
   /** 今天才切出来的切片，次日才入队（ADR 0034）。 */
   readonly fresh?: ReadonlySet<NoteId>;
+  /** 卡片不进阅读队列。身份由调用方从流水给出，这里不看正文。 */
+  readonly skip?: ReadonlySet<NoteId>;
 }
 
 export interface QueueResult {
@@ -69,6 +71,7 @@ function compare(a: QueueEntry, b: QueueEntry, today: string): number {
 export function buildQueue(input: QueueInput): QueueResult {
   const candidates: QueueEntry[] = [];
   for (const note of input.notes) {
+    if (note.id !== null && input.skip?.has(note.id)) continue;
     const state = note.id === null ? undefined : input.states.get(note.id);
     if (!isEligible(note.id, state, input.today, input.readToday, input.fresh))
       continue;
