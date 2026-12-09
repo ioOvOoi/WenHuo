@@ -212,7 +212,7 @@ ok, data, err = wait(function(cb)
 end)
 check("读不存在的笔记时报错", ok and data == nil and err ~= nil, tostring(err))
 
--- 8. setup 注册了六个命令。
+-- 8. setup 注册了命令。
 wh.setup({ root = root })
 for _, name in ipairs({
   "WhQueue",
@@ -221,10 +221,94 @@ for _, name in ipairs({
   "WhPoint",
   "WhLater",
   "WhDone",
+  "WhCard",
+  "WhReview",
+  "WhFlip",
+  "WhGrade",
 }) do
   local exists = vim.fn.exists(":" .. name) == 2
   check(("注册了 :%s"):format(name), exists)
 end
+
+-- 9. 挖空：缓冲区遮住、翻牌、评分。无界面，不写真实库。
+local cloze_path = root .. "/乙文.md"
+vim.fn.writefile({
+  "真的 {{c1::被遮住的答案}} 在这里。",
+  "",
+  "```",
+  "{{c9::围栏里的}}",
+  "```",
+  "语法 `{{c8::行内}}` 不是空。",
+}, cloze_path)
+vim.cmd("edit " .. vim.fn.fnameescape(cloze_path))
+local concealed = wh.conceal_current()
+local marks = vim.api.nvim_buf_get_extmarks(0, wh.cloze_namespace(), 0, -1, {})
+check("阅读时遮住挖空", concealed == true and #marks == 1, tostring(#marks))
+local raw = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+check(
+  "遮住不改缓冲区文字",
+  raw:find("被遮住的答案", 1, true) ~= nil,
+  raw
+)
+
+local function wait_notice(run, fragment)
+  local captured = {}
+  local prev = vim.notify
+  vim.notify = function(msg, level, opts)
+    table.insert(captured, msg)
+    return prev(msg, level, opts)
+  end
+  run()
+  local deadline = vim.uv.now() + 20000
+  local message = nil
+  while message == nil and vim.uv.now() < deadline do
+    vim.wait(50)
+    for _, msg in ipairs(captured) do
+      if type(msg) == "string" and msg:find(fragment, 1, true) then
+        message = msg
+      end
+    end
+  end
+  vim.notify = prev
+  return message, captured
+end
+
+ok, data, err = wait(function(cb)
+  cli.call({ "read", "乙文.md" }, cb)
+end)
+check("先读含挖空的笔记", ok and data ~= nil, err)
+
+local card_msg = wait_notice(function()
+  wh.card()
+end, "收成")
+check("WhCard 收成卡片", card_msg ~= nil, tostring(card_msg))
+
+local review_msg = wait_notice(function()
+  wh.review()
+end, "答案已遮住")
+local prompt = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+check("复习题面不含答案", review_msg ~= nil and prompt:find("被遮住的答案", 1, true) == nil, prompt)
+check("复习题面有遮挡", prompt:find("[…]", 1, true) ~= nil, prompt)
+
+local flip_msg = wait_notice(function()
+  wh.flip()
+end, "答案已揭开")
+local answer = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+check(
+  "翻牌后看得到答案",
+  flip_msg ~= nil and answer:find("被遮住的答案", 1, true) ~= nil,
+  answer
+)
+
+local grade_msg = wait_notice(function()
+  wh.grade("good")
+end, "下次")
+check("评分之后有下次日期", grade_msg ~= nil and grade_msg:find("%d%d%d%d%-%d%d%-%d%d") ~= nil, tostring(grade_msg))
+
+local again = wait_notice(function()
+  wh.review()
+end, "没有该复习的卡片")
+check("评分后今天不再出示这张卡", again ~= nil, tostring(again))
 
 cleanup()
 io.write(("\n%d 项检查，%d 项失败\n"):format(checks, failures))
