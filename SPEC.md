@@ -154,9 +154,9 @@ wh-priority: 40
 | `wh strand <名字> [--quota N] [笔记]` | 声明线的每日配额，或把一篇文章 / 切片放进至多一条线                                                               | 一条 strand 和 / 或一条 assign       |
 | `wh strand --off <笔记>`              | 移出线，历史保留                                                                                                  | 一条 assign                          |
 | `wh triage <档> <笔记>`               | now / today / week / later / drop。只改什么时候可读。新切片继承当时的档                                           | 一条 triage                          |
-| `wh auto-postpone`                    | 推迟昨天及更早、优先级数字不低于阈值、且没排进今天队列的积压。`--dry-run` 只报不写                               | 若干 postpone                        |
-| `wh mercy --days N`                   | 把积压均匀铺到接下来 N 天。今天已经推迟过的不再写                                                                 | 若干 postpone                        |
-| `wh later --path <前缀>`              | 按路径批量推迟，今天队列里的留下                                                                                  | 若干 postpone                        |
+| `wh auto-postpone`                    | 列出昨天及更早、优先级数字不低于阈值、且没排进今天队列的积压。默认不写，`--yes` 才推迟。`--dry-run` 同样只列出 | 默认零写入；`--yes` 若干 postpone     |
+| `wh mercy --days N`                   | 列出将要铺到接下来 N 天的积压。默认不写，`--yes` 才写入。今天已经推迟过的不再写                                   | 默认零写入；`--yes` 若干 postpone     |
+| `wh later` 带批量选项                 | `--path`、`--below`、`--strand`、`--tier`、`--due`、`--leech` 任一个即批量推迟。默认只列出，`--yes` 才写入。单篇 `wh later [天数]` 仍直接写 | 默认零写入；`--yes` 若干 postpone     |
 | `wh subset`                           | 按路径、父树或正文搜索限定 `wh next`。`--clear` 退出                                                              | 只写 `.WenHuo/subset.json`           |
 | `wh browse` / `wh tree` / `wh stats`  | 只读列出、过滤、今日到期与线配额。不画曲线                                                                        | 零写入                               |
 | `wh origin [笔记]`                    | 从卡片或切片回到父笔记的那一行                                                                                    | 零写入                               |

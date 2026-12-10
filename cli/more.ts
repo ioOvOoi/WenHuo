@@ -95,6 +95,15 @@ interface Planned {
   readonly due: string;
 }
 
+function wantsWrite(flags: { yes?: boolean; dryRun?: boolean }): boolean {
+  if (flags.yes === true && flags.dryRun === true) {
+    throw new CliError(
+      "批量推迟不能同时加 --yes 和 --dry-run。不加 --yes 就是只列出，不写流水。"
+    );
+  }
+  return flags.yes === true;
+}
+
 async function postponeAll(
   root: string,
   library: LoadedLibrary,
@@ -123,24 +132,32 @@ async function postponeAll(
 function reportPostpone(
   planned: readonly Planned[],
   skipped: number,
-  dryRun: boolean,
+  written: boolean,
   extra: Record<string, unknown>
 ): number {
-  const payload = { ...extra, dryRun, postponed: planned, skipped };
+  const payload = {
+    ...extra,
+    dryRun: !written,
+    written,
+    postponed: planned,
+    skipped,
+  };
   if (isJson()) {
     emitJson(payload);
     return 0;
   }
-  const verb = dryRun ? "将推迟" : "已推迟";
+  const verb = written ? "已推迟" : "将推迟";
   out(`${verb} ${planned.length} 条。跳过 ${skipped} 条今天要读或优先级更高的。`);
   for (const item of planned) out(`  ${item.path}　+${item.days} 天　下次 ${item.due}`);
+  if (!written) out("\n加 --yes 才写入。");
   return 0;
 }
 
 export async function commandAutoPostpone(
   cwd: string,
-  flags: { root?: string; below?: number; days?: number; dryRun?: boolean } = {}
+  flags: { root?: string; below?: number; days?: number; dryRun?: boolean; yes?: boolean } = {}
 ): Promise<number> {
+  const write = wantsWrite(flags);
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const day = today();
@@ -158,14 +175,8 @@ export async function commandAutoPostpone(
     (item) =>
       !item.retired && !item.held && item.due !== null && item.due < day
   );
-  const planned = await postponeAll(
-    root,
-    library,
-    targets,
-    () => days,
-    flags.dryRun === true
-  );
-  return reportPostpone(planned, overdue.length - targets.length, flags.dryRun === true, {
+  const planned = await postponeAll(root, library, targets, () => days, !write);
+  return reportPostpone(planned, overdue.length - targets.length, write, {
     below,
     days: Math.round(days),
   });
@@ -173,8 +184,9 @@ export async function commandAutoPostpone(
 
 export async function commandMercy(
   cwd: string,
-  flags: { root?: string; days?: number; dryRun?: boolean } = {}
+  flags: { root?: string; days?: number; dryRun?: boolean; yes?: boolean } = {}
 ): Promise<number> {
+  const write = wantsWrite(flags);
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const day = today();
@@ -204,12 +216,12 @@ export async function commandMercy(
       const target = addDays(day, offsets[index] ?? 1);
       return Math.max(1, daysBetween(item.due ?? day, target));
     },
-    flags.dryRun === true
+    !write
   );
   const skipped = loadItems(library).filter(
     (item) => item.due !== null && item.due <= day && !backlog.some((hit) => hit.id === item.id)
   ).length;
-  return reportPostpone(planned, skipped, flags.dryRun === true, {
+  return reportPostpone(planned, skipped, write, {
     days: Math.round(span),
   });
 }
@@ -224,12 +236,14 @@ export interface BatchFlags {
   readonly due?: boolean;
   readonly leech?: boolean;
   readonly dryRun?: boolean;
+  readonly yes?: boolean;
 }
 
 export async function commandPostponeBatch(
   cwd: string,
   flags: BatchFlags
 ): Promise<number> {
+  const write = wantsWrite(flags);
   const root = flags.root ? flags.root : await requireRoot(cwd);
   const library = await loadLibrary(root);
   const day = today();
@@ -258,8 +272,8 @@ export async function commandPostponeBatch(
   if (flags.leech) {
     targets = targets.filter((item) => library.projection.cards.get(item.id)?.leech === true);
   }
-  const planned = await postponeAll(root, library, targets, () => days, flags.dryRun === true);
-  return reportPostpone(planned, kept.size, flags.dryRun === true, {
+  const planned = await postponeAll(root, library, targets, () => days, !write);
+  return reportPostpone(planned, kept.size, write, {
     days: Math.round(days),
     below: flags.below ?? null,
   });

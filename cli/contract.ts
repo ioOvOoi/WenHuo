@@ -140,8 +140,9 @@ export const JSON_FIELDS = {
   scan: ["invalid", "missingImage", "missingJson"],
   strand: ["id", "name", "path", "quota"],
   triage: ["from", "held", "id", "path", "retired", "tier"],
-  "auto-postpone": ["below", "days", "dryRun", "postponed", "skipped"],
-  mercy: ["days", "dryRun", "postponed", "skipped"],
+  "auto-postpone": ["below", "days", "dryRun", "postponed", "skipped", "written"],
+  mercy: ["days", "dryRun", "postponed", "skipped", "written"],
+  laterBatch: ["below", "days", "dryRun", "postponed", "skipped", "written"],
   subset: ["cleared", "count", "mode", "paths", "query"],
   browse: ["filter", "notes"],
   tree: ["roots"],
@@ -152,7 +153,7 @@ export const JSON_FIELDS = {
   draw: ["html", "image", "path", "saved"],
   mark: ["cards", "created", "marked", "path"],
 } as const satisfies Record<
-  (typeof COMMANDS)[number] | "finding" | "priorityDirectory",
+  (typeof COMMANDS)[number] | "finding" | "priorityDirectory" | "laterBatch",
   readonly string[]
 >;
 

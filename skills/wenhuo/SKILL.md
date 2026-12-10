@@ -64,6 +64,7 @@ wh retire <笔记>
 
 - 路径是库内相对路径，用 `/` 或 `\` 都行，`./` 前缀可省；只写文件名也行，但**同名会报错**，要求写全路径。
 - `priority` 给目录时默认只报不写，加 `--yes` 才落盘。
+- 批量推迟也是这样。`wh auto-postpone`、`wh mercy --days N`，以及带 `--path`、`--below`、`--strand`、`--tier`、`--due`、`--leech` 任一选项的 `wh later`，默认只列出将要推迟的路径，不写流水。人读输出末尾是「加 --yes 才写入。」`--json` 的 `written` 为 false，`dryRun` 为 true。加 `--yes` 才追加 postpone。`--dry-run` 与默认一样，只列出，不要和 `--yes` 一起用。单篇 `wh later [天数]` 没有这些选项时仍直接写，不需要 `--yes`。
 - `extract` 有 `--one`（只切第一处）与 `--dry-run`（只报不写：不建切片、不记流水、也不认领。未认领时 JSON 的 `parent` 为 `null`）。
 - `point` 不给 `--at` 就把阅读点放在**文件末尾**。之后 `wh read` 从它后面开始打，结果是空正文（实测：第 4 轮只打出标题，无正文）。所以要记位置就总是传 `--at`，传你读到的下文起始行。
 - 阅读点每篇只有一行，再记一次就是**挪位置**，不会多出第二行。
@@ -124,7 +125,10 @@ wh queue --json
 | `init`             | `root` `created`                                                                                         |
 | `read` / `next`    | `id` `path` `day` `reps` `due` `intervalDays`                                                            |
 | `cut` / `extract`  | `parent` `created` `cards` `skipped` `dryRun`                                                            |
-| `later`            | `id` `path` `days` `due`                                                                                 |
+| `later`（单篇）    | `id` `path` `days` `due`                                                                                 |
+| `later`（批量）    | `below` `days` `dryRun` `postponed` `skipped` `written`。带 `--path` 等选项时才是这套。默认 `written` 为 false |
+| `auto-postpone`    | `below` `days` `dryRun` `postponed` `skipped` `written`。默认 `written` 为 false，`--yes` 才是 true       |
+| `mercy`            | `days` `dryRun` `postponed` `skipped` `written`。默认 `written` 为 false，`--yes` 才是 true               |
 | `point`            | `line` `path`                                                                                            |
 | `priority`（单篇） | `id` `priority`                                                                                          |
 | `priority`（目录） | `directory` `priority` `notes` `written`                                                                 |

@@ -39,6 +39,20 @@ async function json(
   }
 }
 
+async function text(
+  root: string,
+  argv: readonly string[]
+): Promise<{ code: number; out: string }> {
+  const chunks: string[] = [];
+  setSink((chunk) => chunks.push(chunk));
+  try {
+    const code = await run([...argv, "--root", root]);
+    return { code, out: chunks.join("") };
+  } finally {
+    setSink(sink);
+  }
+}
+
 function note(id: string, body: string): string {
   return `---\nwh: "${id}"\n---\n\n${body}\n`;
 }
@@ -71,31 +85,120 @@ test("过载推迟放过今天的队列和高优先，铺开不重复写", async
     await writeNote("推走.md", "c0000001", 80);
     await writeFile(join(root, ".WenHuo", "readlog.ndjson"), `${lines.join("\n")}\n`, "utf8");
 
-    const dry = await json(root, ["auto-postpone", "--dry-run"]);
-    assert.equal(dry.code, 0);
-    const preview = dry.body.postponed as { path: string }[];
+    const before = await readFile(join(root, ".WenHuo", "readlog.ndjson"), "utf8");
+    const noteBefore = await readFile(join(root, "推走.md"), "utf8");
+    const stay = await readFile(join(root, "留着.md"), "utf8");
+    const listed = await json(root, ["auto-postpone"]);
+    assert.equal(listed.code, 0);
+    assert.equal(listed.body.written, false);
+    assert.equal(listed.body.dryRun, true);
     assert.deepEqual(
-      preview.map((item) => item.path),
+      (listed.body.postponed as { path: string }[]).map((item) => item.path),
       ["推走.md"]
     );
-    const applied = await json(root, ["auto-postpone", "--days", "1"]);
+    assert.equal(await readFile(join(root, ".WenHuo", "readlog.ndjson"), "utf8"), before);
+    assert.equal(await readFile(join(root, "推走.md"), "utf8"), noteBefore);
+
+    const dry = await json(root, ["auto-postpone", "--dry-run"]);
+    assert.equal(dry.body.written, false);
+    assert.deepEqual(
+      (dry.body.postponed as { path: string }[]).map((item) => item.path),
+      ["推走.md"]
+    );
+    const clash = await json(root, ["auto-postpone", "--yes", "--dry-run"]);
+    assert.equal(clash.code, 1);
+    assert.match(clash.err, /不能同时加 --yes 和 --dry-run/);
+    assert.equal(await readFile(join(root, ".WenHuo", "readlog.ndjson"), "utf8"), before);
+
+    const said = await text(root, ["auto-postpone"]);
+    assert.equal(said.code, 0);
+    assert.match(said.out, /将推迟 1 条/);
+    assert.match(said.out, /推走\.md/);
+    assert.match(said.out, /加 --yes 才写入/);
+
+    const applied = await json(root, ["auto-postpone", "--days", "1", "--yes"]);
     assert.equal(applied.code, 0);
+    assert.equal(applied.body.written, true);
+    assert.equal(applied.body.dryRun, false);
     assert.equal((applied.body.postponed as unknown[]).length, 1);
-    const again = await json(root, ["auto-postpone"]);
+    const again = await json(root, ["auto-postpone", "--yes"]);
+    assert.equal(again.body.written, true);
     assert.deepEqual(again.body.postponed, []);
 
-    const mercy = await json(root, ["mercy", "--days", "3", "--dry-run"]);
+    const mercy = await json(root, ["mercy", "--days", "3"]);
     assert.equal(mercy.code, 0);
+    assert.equal(mercy.body.written, false);
     const mercyPaths = (mercy.body.postponed as { path: string }[]).map((item) => item.path);
     assert.equal(mercyPaths.includes("推走.md"), false);
     assert.equal(mercyPaths.includes("留着.md"), true);
+    const mercyDry = await json(root, ["mercy", "--days", "3", "--dry-run"]);
+    assert.equal(mercyDry.body.written, false);
+    assert.deepEqual(
+      (mercyDry.body.postponed as { path: string }[]).map((item) => item.path),
+      mercyPaths
+    );
 
-    const batch = await json(root, ["later", "--path", "留着.md", "--days", "2", "--dry-run"]);
+    const batch = await json(root, ["later", "--path", "留着.md", "--days", "2"]);
     assert.equal(batch.code, 0);
+    assert.equal(batch.body.written, false);
     assert.equal((batch.body.postponed as { path: string }[])[0]?.path, "留着.md");
+    const byBelow = await json(root, ["later", "--below", "80"]);
+    assert.equal(byBelow.body.written, false);
+    assert.ok(
+      (byBelow.body.postponed as { path: string }[]).some((item) => item.path === "推走.md")
+    );
+    const byDue = await json(root, ["later", "--due"]);
+    assert.equal(byDue.body.written, false);
+    const byLeech = await json(root, ["later", "--leech"]);
+    assert.equal(byLeech.body.written, false);
+    const byStrand = await json(root, ["later", "--strand", "没有这条线"]);
+    assert.equal(byStrand.body.written, false);
+    assert.deepEqual(byStrand.body.postponed, []);
+    const byTier = await json(root, ["later", "--tier", "today"]);
+    assert.equal(byTier.body.written, false);
+
+    const still = await readFile(join(root, ".WenHuo", "readlog.ndjson"), "utf8");
+    assert.equal(still.split("\n").filter((line) => line.includes('"postpone"')).length, 1);
+    assert.equal(await readFile(join(root, "留着.md"), "utf8"), stay);
+    const batchSaid = await text(root, ["later", "--path", "留着.md", "--days", "2"]);
+    assert.match(batchSaid.out, /留着\.md/);
+    assert.match(batchSaid.out, /加 --yes 才写入/);
+    const mercySaid = await text(root, ["mercy", "--days", "3"]);
+    assert.match(mercySaid.out, /留着\.md/);
+    assert.match(mercySaid.out, /加 --yes 才写入/);
+
+    const batchYes = await json(root, ["later", "--path", "留着.md", "--days", "2", "--yes"]);
+    assert.equal(batchYes.body.written, true);
+    const mercyYes = await json(root, ["mercy", "--days", "3", "--yes"]);
+    assert.equal(mercyYes.body.written, true);
+    assert.equal(
+      (mercyYes.body.postponed as { path: string }[]).some((item) => item.path === "留着.md"),
+      false
+    );
     const log = await readFile(join(root, ".WenHuo", "readlog.ndjson"), "utf8");
     const postpones = log.split("\n").filter((line) => line.includes('"postpone"'));
-    assert.equal(postpones.length, 1);
+    assert.equal(postpones.length, 2);
+    assert.notEqual(await readFile(join(root, "留着.md"), "utf8"), stay);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("单篇 wh later 不加 --yes 也写入", async () => {
+  const root = await mkdtemp(join(tmpdir(), "wh-later-"));
+  try {
+    assert.equal((await json(root, ["init"])).code, 0);
+    await writeFile(join(root, "一篇.md"), "今天读这篇。\n", "utf8");
+    assert.equal((await json(root, ["read", "一篇.md"])).code, 0);
+    const before = await readFile(join(root, ".WenHuo", "readlog.ndjson"), "utf8");
+    const moved = await json(root, ["later", "2"]);
+    assert.equal(moved.code, 0);
+    assert.equal(moved.body.path, "一篇.md");
+    assert.equal(moved.body.days, 2);
+    assert.equal("written" in moved.body, false);
+    const after = await readFile(join(root, ".WenHuo", "readlog.ndjson"), "utf8");
+    assert.notEqual(after, before);
+    assert.equal(after.split("\n").filter((line) => line.includes('"postpone"')).length, 1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

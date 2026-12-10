@@ -74,11 +74,12 @@ const HELP = `文火 wh —— 把一本 Markdown 库变成一条可读完的队
   wh retire <笔记>                  了结指定一篇
 
 过载、子集、回源：
-  wh auto-postpone [--below N] [--days D] [--dry-run]
-                                    只推迟昨天及更早、且优先级数字大于等于 N 的积压。不碰今天队列里的
-  wh mercy --days N [--dry-run]     把积压均匀铺到接下来 N 天。今天已推迟过的不再动
-  wh later --path <前缀> [--below N] [--days D] [--dry-run]
-                                    按范围批量推迟，今天队列里的留下
+  wh auto-postpone [--below N] [--days D] [--dry-run] [--yes]
+                                    默认只列出昨天及更早、且优先级数字大于等于 N 的积压。加 --yes 才写入
+  wh mercy --days N [--dry-run] [--yes]
+                                    默认只列出将要铺开的积压。加 --yes 才写入。今天已推迟过的不再动
+  wh later --path <前缀> [--below N] [--strand 名] [--tier 档] [--due] [--leech] [--days D] [--dry-run] [--yes]
+                                    带这些选项时是批量推迟：默认只列出，加 --yes 才写入。单篇 wh later [天数] 仍直接写
   wh subset --path <前缀> | --parent <笔记> | --search <词> [--mode outstanding|all]
   wh subset --clear                 退出子集。wh next 只从当前子集取
   wh browse [--due] [--leech] [--strand 名] [--tier 档]
@@ -99,8 +100,8 @@ const HELP = `文火 wh —— 把一本 Markdown 库变成一条可读完的队
   --json        机器读的输出，字段名与 core 类型同名
   --root <目录> 指定库根，默认从当前目录向上找
   --one         extract 只切第一处还没切过的高亮
-  --dry-run     extract 只报将要切什么，不写盘、不认领
-  --yes         priority 的目录形式真写入
+  --dry-run     extract 只报将要切什么，不写盘、不认领。批量推迟同样只列出
+  --yes         priority 的目录形式，以及三条批量推迟，真写入
 `;
 
 interface Parsed {
@@ -209,6 +210,7 @@ export const DISPATCH: Record<string, CommandHandler> = {
         ...(parsed.flags.has("due") ? { due: true } : {}),
         ...(parsed.flags.has("leech") ? { leech: true } : {}),
         ...(parsed.flags.has("dry-run") ? { dryRun: true } : {}),
+        ...(parsed.flags.has("yes") ? { yes: true } : {}),
         ...(fromPositional !== undefined && Number.isFinite(fromPositional)
           ? { days: fromPositional }
           : {}),
@@ -325,12 +327,14 @@ export const DISPATCH: Record<string, CommandHandler> = {
       ...num(parsed, "below"),
       ...num(parsed, "days"),
       ...(parsed.flags.has("dry-run") ? { dryRun: true } : {}),
+      ...(parsed.flags.has("yes") ? { yes: true } : {}),
     }),
   mercy: (cwd, parsed) =>
     commandMercy(cwd, {
       ...rootOptions(parsed),
       ...num(parsed, "days"),
       ...(parsed.flags.has("dry-run") ? { dryRun: true } : {}),
+      ...(parsed.flags.has("yes") ? { yes: true } : {}),
     }),
   subset: (cwd, parsed) =>
     commandSubset(cwd, {

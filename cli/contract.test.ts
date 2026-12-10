@@ -103,6 +103,11 @@ test("每条命令的 --json 键与契约表一致，少一个多一个都红", 
     const later = await json(dir, ["later"]);
     assert.equal(later.code, 0);
     expectKeys(later.body, JSON_FIELDS.later);
+    const laterBatch = await json(dir, ["later", "--path", "没有这个前缀"]);
+    assert.equal(laterBatch.code, 0);
+    expectKeys(laterBatch.body, JSON_FIELDS.laterBatch);
+    assert.equal(laterBatch.body.written, false);
+    assert.equal(laterBatch.body.dryRun, true);
 
     const next = await json(dir, ["next"]);
     assert.equal(next.code, 0);
