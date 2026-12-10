@@ -106,10 +106,21 @@ function elapsedOf(
   return Math.max(0, daysBetween(state.last, day));
 }
 
-function put(states: Map<NoteId, TopicState>, id: NoteId): TopicState {
+function put(
+  states: Map<NoteId, TopicState>,
+  id: NoteId,
+  at?: number
+): TopicState {
   const existing = states.get(id);
-  if (existing) return existing;
-  const fresh = initialState(id);
+  if (existing) {
+    if (existing.joinedAt === null && at !== undefined) {
+      const stamped = { ...existing, joinedAt: at };
+      states.set(id, stamped);
+      return stamped;
+    }
+    return existing;
+  }
+  const fresh = { ...initialState(id), joinedAt: at ?? null };
   states.set(id, fresh);
   return fresh;
 }
@@ -126,7 +137,7 @@ export function projectTopics(events: readonly Event[]): Projection {
   for (const event of events) {
     switch (event.kind) {
       case "read": {
-        const state = put(states, event.id);
+        const state = put(states, event.id, event.at);
         const elapsed = elapsedOf(state, event.day, event.elapsed);
         states.set(
           event.id,
@@ -135,19 +146,22 @@ export function projectTopics(events: readonly Event[]): Projection {
         break;
       }
       case "extract": {
-        const parent = put(states, event.parent);
+        const parent = put(states, event.parent, event.at);
         states.set(event.parent, parent);
-        const child = put(states, event.child);
+        const child = put(states, event.child, event.at);
         states.set(event.child, {
           ...child,
           parent: event.parent,
           priority: parent.priority,
+          held: parent.held,
+          readableFrom: parent.readableFrom,
+          lead: parent.lead,
         });
         born.set(event.child, dayKey(event.at));
         break;
       }
       case "postpone": {
-        const state = put(states, event.id);
+        const state = put(states, event.id, event.at);
         const base = state.due ?? dayKey(event.at);
         const days = Math.max(1, Math.round(event.days));
         states.set(event.id, {
@@ -155,10 +169,19 @@ export function projectTopics(events: readonly Event[]): Projection {
           due: addDays(base, days),
           intervalDays: (state.intervalDays ?? 0) + days,
         });
+        const postponed = cards.get(event.id);
+        if (postponed) {
+          const cardBase = postponed.due ?? dayKey(event.at);
+          cards.set(event.id, {
+            ...postponed,
+            due: addDays(cardBase, days),
+            intervalDays: (postponed.intervalDays ?? 0) + days,
+          });
+        }
         break;
       }
       case "priority": {
-        const state = put(states, event.id);
+        const state = put(states, event.id, event.at);
         const value = Math.min(100, Math.max(0, Math.round(event.value)));
         states.set(event.id, { ...state, priority: value });
         const card = cards.get(event.id);
@@ -166,7 +189,7 @@ export function projectTopics(events: readonly Event[]): Projection {
         break;
       }
       case "retire": {
-        const state = put(states, event.id);
+        const state = put(states, event.id, event.at);
         states.set(event.id, { ...state, retired: true });
         const card = cards.get(event.id);
         if (card) cards.set(event.id, { ...card, retired: true });
@@ -178,9 +201,9 @@ export function projectTopics(events: readonly Event[]): Projection {
         // 阅读点在正文里。show / flip 只标记「看过题面、揭过答案」，不改排程。
         break;
       case "card": {
-        const parent = put(states, event.parent);
+        const parent = put(states, event.parent, event.at);
         states.set(event.parent, parent);
-        const child = put(states, event.child);
+        const child = put(states, event.child, event.at);
         const priority = parent.priority;
         states.set(event.child, {
           ...child,
@@ -218,7 +241,7 @@ export function projectTopics(events: readonly Event[]): Projection {
         break;
       }
       case "assign": {
-        const state = put(states, event.id);
+        const state = put(states, event.id, event.at);
         const name = event.strand.trim();
         states.set(event.id, { ...state, strand: name === "" ? null : name });
         if (name !== "" && !strands.has(name)) {
@@ -227,7 +250,7 @@ export function projectTopics(events: readonly Event[]): Projection {
         break;
       }
       case "triage": {
-        const state = put(states, event.id);
+        const state = put(states, event.id, event.at);
         const tier = event.tier as string;
         if (tier === "drop") {
           states.set(event.id, {
@@ -258,6 +281,45 @@ export function projectTopics(events: readonly Event[]): Projection {
             readableFrom: event.from,
           });
         }
+        break;
+      }
+      case "forget": {
+        const state = put(states, event.id, event.at);
+        states.set(event.id, {
+          ...state,
+          last: null,
+          due: null,
+          reps: 0,
+          intervalDays: null,
+          stability: null,
+          stabilityFast: null,
+          difficulty: null,
+          tail: true,
+          joinedAt: event.at,
+        });
+        const card = cards.get(event.id);
+        if (card) {
+          cards.set(
+            event.id,
+            {
+              ...blankCard(card.id, card.parent, card.cloze, card.priority),
+              retired: card.retired,
+            }
+          );
+        }
+        break;
+      }
+      case "remember": {
+        const state = put(states, event.id, event.at);
+        states.set(event.id, {
+          ...state,
+          retired: false,
+          held: false,
+          lead: false,
+          readableFrom: event.from,
+        });
+        const card = cards.get(event.id);
+        if (card) cards.set(event.id, { ...card, retired: false });
         break;
       }
     }

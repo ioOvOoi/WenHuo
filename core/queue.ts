@@ -75,21 +75,6 @@ export function isEligible(
   return state.due <= today;
 }
 
-/** 回忆排在阅读前面：到期的卡片不该被新文章埋掉。 */
-function rank(category: QueueCategory): number {
-  return category === "card" ? 0 : 1;
-}
-
-function compare(a: QueueEntry, b: QueueEntry, today: string): number {
-  const byKind = rank(a.category) - rank(b.category);
-  if (byKind !== 0) return byKind;
-  if (a.priority !== b.priority) return a.priority - b.priority;
-  const da = a.due ?? today;
-  const db = b.due ?? today;
-  if (da !== db) return da < db ? -1 : 1;
-  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
-}
-
 function cardDue(card: CardState, today: string): boolean {
   if (card.retired || card.cloze === "") return false;
   if (card.due !== null && card.due > today) return false;
@@ -99,13 +84,24 @@ function cardDue(card: CardState, today: string): boolean {
 interface Candidate extends QueueEntry {
   readonly lead: boolean;
   readonly strand: string | null;
+  readonly joinedAt: number | null;
+  readonly tail: boolean;
 }
 
+/**
+ * 优先级仍是主键。同一优先级里，到期更早的仍在前。
+ * 优先级和到期日都相同时，先进入流水的在前，路径只作最后的平局（ADR 0015 修订）。
+ * 忘记过的条目排到同优先级的末尾。
+ */
 function byTopic(a: Candidate, b: Candidate, today: string): number {
   if (a.priority !== b.priority) return a.priority - b.priority;
+  if (a.tail !== b.tail) return a.tail ? 1 : -1;
   const da = a.due ?? today;
   const db = b.due ?? today;
   if (da !== db) return da < db ? -1 : 1;
+  const ja = a.joinedAt ?? Number.MAX_SAFE_INTEGER;
+  const jb = b.joinedAt ?? Number.MAX_SAFE_INTEGER;
+  if (ja !== jb) return ja < jb ? -1 : 1;
   return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 }
 
@@ -130,6 +126,7 @@ export function buildQueue(input: QueueInput): QueueResult {
     if (card && note.id !== null) {
       if (input.shownToday?.has(note.id)) continue;
       if (!cardDue(card, input.today)) continue;
+      const topic = input.states.get(note.id);
       cards.push({
         id: note.id,
         path: note.path,
@@ -138,6 +135,8 @@ export function buildQueue(input: QueueInput): QueueResult {
         due: card.due,
         lead: false,
         strand: null,
+        joinedAt: topic?.joinedAt ?? null,
+        tail: topic?.tail ?? false,
       });
       continue;
     }
@@ -153,6 +152,8 @@ export function buildQueue(input: QueueInput): QueueResult {
       due: state?.due ?? null,
       lead: state?.lead ?? false,
       strand: state?.strand ?? null,
+      joinedAt: state?.joinedAt ?? null,
+      tail: state?.tail ?? false,
     };
     if (candidate.lead) leads.push(candidate);
     else if (candidate.strand !== null) {
@@ -162,7 +163,7 @@ export function buildQueue(input: QueueInput): QueueResult {
     } else free.push(candidate);
   }
 
-  cards.sort((a, b) => compare(a, b, input.today));
+  cards.sort((a, b) => byTopic(a, b, input.today));
   leads.sort((a, b) => byTopic(a, b, input.today));
   free.sort((a, b) => byTopic(a, b, input.today));
   for (const list of stranded.values()) {

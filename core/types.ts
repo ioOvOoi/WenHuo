@@ -59,6 +59,10 @@ export interface TopicState {
   readonly lead: boolean;
   /** 所属的线。至多一条，null 表示不在任何线里（ADR 0009）。 */
   readonly strand: string | null;
+  /** 第一次进入流水的时间。同一优先级内先来先读用它，不替代优先级。 */
+  readonly joinedAt: number | null;
+  /** 忘记之后排到同优先级的末尾，等着重新学。 */
+  readonly tail: boolean;
 }
 
 /** 每日配额。文章、切片、卡片三个分项，加一条总量。 */
@@ -95,6 +99,8 @@ export function initialState(id: NoteId): TopicState {
     readableFrom: null,
     lead: false,
     strand: null,
+    joinedAt: null,
+    tail: false,
   };
 }
 

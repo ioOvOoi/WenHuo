@@ -2,7 +2,7 @@
 
 把一本 Obsidian vault 变成一条可读完、可回忆的队列。概念照搬 SuperMemo 的渐进阅读，卡片算法用 FSRS。
 
-- 命令：`wh`，入口 `cli/main.ts`（`wh` / `wh next` / `wh cut` / `wh later` / `wh done`；挖空：`wh card` / `wh review` / `wh flip` / `wh grade`；遮挡：`wh box` / `wh occlude`；线：`wh strand`；分诊：`wh triage`）。阅读轮次与卡片都走 FSRS-7。
+- 命令：`wh`，入口 `cli/main.ts`（`wh` / `wh next` / `wh cut` / `wh later` / `wh done`；挖空：`wh card` / `wh review` / `wh flip` / `wh grade`；遮挡：`wh box` / `wh occlude` / `wh draw`；线：`wh strand`；分诊：`wh triage`；过载：`wh auto-postpone` / `wh mercy`；子集：`wh subset`；浏览：`wh browse` / `wh tree` / `wh stats`；`wh origin` / `wh forget` / `wh remember` / `wh mark`）。阅读轮次与卡片都走 FSRS-7。导入、改写、媒体断点、沿链接复习不进核心，交给阅读路径之外的 AI。
 - 检查：`npm run check`（`tsc --noEmit` + `depcruise` + `node --test`）
 - 领域词汇：`GLOSSARY.md`。改代码前先读，命名按它，不用它标了 `_Avoid_` 的词
 - 决策：`docs/adr/`。输出与既有 ADR 冲突时明确点出来，不静默覆盖

@@ -11,7 +11,8 @@ local ui = require("wh.ui")
 
 local M = {}
 
-local state = { root = nil, last = nil }
+local state = { root = nil, last = nil, phase = "idle" }
+local buffer_is_card
 
 local function notify(message, level)
   vim.notify("[wh] " .. message, level or vim.log.levels.INFO)
@@ -117,6 +118,7 @@ function M.next()
     cli.call({ "next" }, function(data, call_err)
       if data == nil then return fail(call_err) end
       open(data.path, read_point_line(absolute(data.path)))
+      state.phase = buffer_is_card() and "prompt" or "idle"
       announce(data)
     end)
   end)
@@ -275,6 +277,7 @@ function M.review(path)
       end
       show_text(data.prompt or "")
       state.last = data.path
+      state.phase = "prompt"
       notify(("答案已遮住：%s %s"):format(data.path or "", data.cloze or ""))
     end)
   end)
@@ -292,6 +295,7 @@ function M.flip()
       end
       cloze.clear()
       show_text(data.answer or "")
+      state.phase = "answer"
       notify("答案已揭开")
     end)
   end)
@@ -307,7 +311,245 @@ function M.grade(rating)
       if data == nil then
         return fail(call_err)
       end
+      state.phase = "idle"
       notify(("%s 评 %s，下次 %s"):format(data.path or "", data.grade or rating, text(data.due)))
+    end)
+  end)
+end
+
+function buffer_is_card()
+  local lines = vim.api.nvim_buf_get_lines(0, 0, 12, false)
+  for _, line in ipairs(lines) do
+    if line:find("wh-kind: card", 1, true) or line:find("{{c", 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+--- 题面时翻牌，答案时评 good 并读下一条，否则直接下一条。
+function M.onward()
+  if state.phase == "prompt" then
+    return M.flip()
+  end
+  if state.phase == "answer" then
+    root(function(_, err)
+      if err ~= nil then
+        return fail(err)
+      end
+      cli.call({ "grade", "good" }, function(data, call_err)
+        if data == nil then
+          return fail(call_err)
+        end
+        state.phase = "idle"
+        notify(("%s 评 good，下次 %s"):format(data.path or "", text(data.due)))
+        M.next()
+      end)
+    end)
+    return
+  end
+  M.next()
+end
+
+function M.source()
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    local name = vim.api.nvim_buf_get_name(0)
+    local args = { "origin" }
+    if name ~= "" then
+      args = { "origin", relative(name) }
+    end
+    cli.call(args, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      open(data.parentPath, data.line)
+      notify(("回到 %s 第 %s 行"):format(data.parentPath or "", tostring(data.line or 1)))
+    end)
+  end)
+end
+
+function M.draw()
+  if not guard_clean() then
+    return
+  end
+  local name = vim.api.nvim_buf_get_name(0)
+  if name == "" then
+    return fail("先打开一张图片。")
+  end
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    cli.call({ "draw", relative(name) }, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      notify(("框已写回 %s"):format(data.path or ""))
+    end)
+  end)
+end
+
+function M.occlude()
+  if not guard_clean() then
+    return
+  end
+  local name = vim.api.nvim_buf_get_name(0)
+  if name == "" then
+    return fail("先打开一张图片。")
+  end
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    cli.call({ "occlude", relative(name) }, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      notify(("收成 %d 张遮挡卡"):format(#(data.created or {})))
+    end)
+  end)
+end
+
+function M.scan()
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    cli.call({ "scan" }, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      notify(("有图没 json %d，有 json 没图 %d"):format(
+        #(data.missingJson or {}),
+        #(data.missingImage or {})
+      ))
+    end)
+  end)
+end
+
+function M.triage(tier)
+  if not guard_clean() then
+    return
+  end
+  local name = vim.api.nvim_buf_get_name(0)
+  if name == "" then
+    return fail("先打开一篇笔记。")
+  end
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    cli.call({ "triage", tier, relative(name) }, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      notify(("分诊 %s：%s"):format(data.tier or tier, data.path or ""))
+    end)
+  end)
+end
+
+function M.strand(name, quota)
+  if not guard_clean() then
+    return
+  end
+  local bufname = vim.api.nvim_buf_get_name(0)
+  if bufname == "" then
+    return fail("先打开一篇笔记。")
+  end
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    local args = { "strand", name, relative(bufname) }
+    if quota ~= nil then
+      table.insert(args, "--quota")
+      table.insert(args, tostring(quota))
+    end
+    cli.call(args, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      notify(("放入线 %s"):format(data.name or name))
+    end)
+  end)
+end
+
+function M.extract_visual()
+  if not guard_clean() then
+    return
+  end
+  local name = vim.api.nvim_buf_get_name(0)
+  if name == "" then
+    return fail("先打开一篇笔记。")
+  end
+  local a = vim.fn.getpos("'<")
+  local b = vim.fn.getpos("'>")
+  local sr, sc = a[2], a[3]
+  local er, ec = b[2], b[3]
+  if sr == 0 or er == 0 then
+    return fail("没有选区。")
+  end
+  if sr > er or (sr == er and sc > ec) then
+    sr, er = er, sr
+    sc, ec = ec, sc
+  end
+  local lines = vim.api.nvim_buf_get_lines(0, sr - 1, er, false)
+  if #lines == 0 then
+    return fail("没有选区。")
+  end
+  if sr == er then
+    lines[1] = string.sub(lines[1], sc, math.min(ec, #lines[1]))
+  else
+    lines[1] = string.sub(lines[1], sc)
+    lines[#lines] = string.sub(lines[#lines], 1, math.min(ec, #lines[#lines]))
+  end
+  local selection = table.concat(lines, "\n")
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    cli.call({ "mark", relative(name), "--text", selection }, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      vim.cmd("edit!")
+      notify(("摘录 %d 片"):format(#(data.created or {})))
+    end)
+  end)
+end
+
+function M.stats()
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    cli.call({ "stats" }, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      notify(("到期 %s，队列 %s，完成 %s，顽固 %s"):format(
+        tostring(data.due or 0),
+        tostring(data.queued or 0),
+        tostring(data.done or 0),
+        tostring(data.leeches or 0)
+      ))
+    end)
+  end)
+end
+
+function M.browse()
+  root(function(_, err)
+    if err ~= nil then
+      return fail(err)
+    end
+    cli.call({ "browse" }, function(data, call_err)
+      if data == nil then
+        return fail(call_err)
+      end
+      notify(("列出 %d 篇"):format(#(data.notes or {})))
     end)
   end)
 end
@@ -338,6 +580,20 @@ function M.setup(opts)
   command("WhGrade", function(args)
     M.grade(args.fargs[1] or "")
   end, "文火：给刚揭开的卡片打分", 1)
+  command("WhOnward", function() M.onward() end, "文火：翻牌，或评 good 后下一条")
+  command("WhSource", function() M.source() end, "文火：回到父笔记")
+  command("WhDraw", function() M.draw() end, "文火：给当前图片画框")
+  command("WhOcclude", function() M.occlude() end, "文火：把框收成遮挡卡")
+  command("WhScan", function() M.scan() end, "文火：检查图和 json")
+  command("WhTriage", function(args)
+    M.triage(args.fargs[1] or "")
+  end, "文火：分诊当前笔记", 1)
+  command("WhStrand", function(args)
+    M.strand(args.fargs[1] or "", args.fargs[2])
+  end, "文火：把当前笔记放进一条线", "+")
+  command("WhExtract", function() M.extract_visual() end, "文火：把选区包成高亮并摘录")
+  command("WhStats", function() M.stats() end, "文火：今日到期与完成")
+  command("WhBrowse", function() M.browse() end, "文火：列出笔记")
 
   -- 大写 W。AstroNvim 的 <Leader>w 是窗口组，文火不占用那一组。
   local maps = {
@@ -355,12 +611,23 @@ function M.setup(opts)
     { "<Leader>Ws", "<cmd>WhGrade hard<CR>", "文火：评 hard（生疏）" },
     { "<Leader>Wg", "<cmd>WhGrade good<CR>", "文火：评 good" },
     { "<Leader>We", "<cmd>WhGrade easy<CR>", "文火：评 easy" },
+    { "<Leader>Wy", "<cmd>WhOnward<CR>", "文火：继续" },
+    { "<Leader>Wj", "<cmd>WhSource<CR>", "文火：回源" },
+    { "<Leader>Wb", "<cmd>WhDraw<CR>", "文火：画框" },
+    { "<Leader>Wo", "<cmd>WhOcclude<CR>", "文火：收成遮挡" },
+    { "<Leader>Wz", "<cmd>WhScan<CR>", "文火：检查图" },
+    { "<Leader>Wu", "<cmd>WhStats<CR>", "文火：今日统计" },
+    { "<Leader>Wv", "<cmd>WhBrowse<CR>", "文火：列出笔记" },
   }
   for _, spec in ipairs(maps) do
     vim.keymap.set("n", spec[1], spec[2], { desc = spec[3], silent = true })
   end
+  -- 分诊和线要一个名字，留在命令行上让人填。
+  vim.keymap.set("n", "<Leader>Wt", ":WhTriage ", { desc = "文火：分诊" })
+  vim.keymap.set("n", "<Leader>Wm", ":WhStrand ", { desc = "文火：放进线" })
+  vim.keymap.set("x", "<Leader>Wx", ":WhExtract<CR>", { desc = "文火：摘录选区", silent = true })
 
-  notify("装好了：:WhQueue :WhNext :WhCut :WhPoint :WhLater :WhDone :WhCard :WhReview :WhFlip :WhGrade")
+  notify("装好了：:WhQueue :WhNext :WhCut :WhPoint :WhLater :WhDone :WhCard :WhReview :WhFlip :WhGrade :WhOnward :WhSource")
 end
 
 return M

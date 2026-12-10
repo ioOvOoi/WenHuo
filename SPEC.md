@@ -153,7 +153,16 @@ wh-priority: 40
 | `wh scan`                             | 有图没 json、有遮挡 json 没图、json 损坏                                                                          | 零写入                               |
 | `wh strand <名字> [--quota N] [笔记]` | 声明线的每日配额，或把一篇文章 / 切片放进至多一条线                                                               | 一条 strand 和 / 或一条 assign       |
 | `wh strand --off <笔记>`              | 移出线，历史保留                                                                                                  | 一条 assign                          |
-| `wh triage <档> <笔记>`               | now / today / week / later / drop。只改什么时候可读                                                               | 一条 triage                          |
+| `wh triage <档> <笔记>`               | now / today / week / later / drop。只改什么时候可读。新切片继承当时的档                                           | 一条 triage                          |
+| `wh auto-postpone`                    | 推迟昨天及更早、优先级数字不低于阈值、且没排进今天队列的积压。`--dry-run` 只报不写                               | 若干 postpone                        |
+| `wh mercy --days N`                   | 把积压均匀铺到接下来 N 天。今天已经推迟过的不再写                                                                 | 若干 postpone                        |
+| `wh later --path <前缀>`              | 按路径批量推迟，今天队列里的留下                                                                                  | 若干 postpone                        |
+| `wh subset`                           | 按路径、父树或正文搜索限定 `wh next`。`--clear` 退出                                                              | 只写 `.WenHuo/subset.json`           |
+| `wh browse` / `wh tree` / `wh stats`  | 只读列出、过滤、今日到期与线配额。不画曲线                                                                        | 零写入                               |
+| `wh origin [笔记]`                    | 从卡片或切片回到父笔记的那一行                                                                                    | 零写入                               |
+| `wh forget` / `wh remember`           | 忘记清记忆并排到同优先级末尾；召回把了结或丢弃的放回队列                                                          | 一条 forget 或 remember              |
+| `wh mark <笔记> --text <选区>`        | 把已有选区包成 `==高亮==` 再摘录                                                                                  | 改这一处高亮 + extract               |
+| `wh draw <图片>`                      | 本机画框，写回图片旁的 json。`--html-only` 只写页面                                                               | 那个 json 或一份 HTML                |
 
 - 只做这些。不发明新的领域逻辑。
 - 认领是隐式的：任何写命令碰到没有 `wh:` 行的笔记会先认领，再执行。
@@ -162,14 +171,14 @@ wh-priority: 40
 
 ## 明确不做
 
-- 自动下沉、渐进摘要、队列改成先来先读（ADR 0015 仍 deferred）
-- Skill、剪藏整理、局域网网页
-- 模型调用、MCP、宿主插件
+- 自动下沉、渐进摘要。同优先级且同到期日才按加入顺序，优先级仍是主键（ADR 0015）
+- 剪藏抓取、局域网网页、本地音视频断点、日末再练、沿链接展开、顽固卡自动改写。这些判断交给核心外面的 AI，通过已有的 `wh` 命令和 Markdown 写入
+- 模型调用、MCP、宿主插件写进阅读路径
 - 多用户、同步、冲突合并
 
 ## 谁是主阅读器
 
-**Neovim。** 文火自己的 nvim 插件只做键位层：`:WhQueue` / `:WhNext` / `:WhCut` / `:WhPoint` / `:WhDone`，加上 `:WhCard` / `:WhReview` / `:WhFlip` / `:WhGrade`。挖空的遮罩是显示层，不写文件。渲染交 `render-markdown.nvim`，图片交 `image.nvim`，公式交 Neovim，Lua 不算队列（ADR 0040）。
+**Neovim。** 文火自己的 nvim 插件只做键位层：队列、下一条、切、阅读点、推后、了结、收卡、复习、翻牌、评分，以及继续、回源、画框、遮挡、分诊、线、选区摘录。挖空的遮罩是显示层，不写文件。`<Leader>Wh` 留给包 `==高亮==`。渲染交 `render-markdown.nvim`，图片交 `image.nvim`，公式交 Neovim，Lua 不算队列（ADR 0040）。
 
 `wh read` / `wh next` 在终端里打正文是应急通道，且**原样打**（ADR 0041）。它不排版、不画图、不排公式。
 

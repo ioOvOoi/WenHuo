@@ -236,6 +236,16 @@ for _, name in ipairs({
   "WhReview",
   "WhFlip",
   "WhGrade",
+  "WhOnward",
+  "WhSource",
+  "WhDraw",
+  "WhOcclude",
+  "WhScan",
+  "WhTriage",
+  "WhStrand",
+  "WhExtract",
+  "WhStats",
+  "WhBrowse",
 }) do
   local exists = vim.fn.exists(":" .. name) == 2
   check(("注册了 :%s"):format(name), exists)
@@ -246,12 +256,43 @@ check(
     and vim.fn.maparg("<Leader>Wk", "n"):find("WhCard", 1, true) ~= nil
     and vim.fn.maparg("<Leader>Wg", "n"):find("WhGrade good", 1, true) ~= nil
     and vim.fn.maparg("<Leader>Ws", "n"):find("WhGrade hard", 1, true) ~= nil
+    and vim.fn.maparg("<Leader>Wy", "n"):find("WhOnward", 1, true) ~= nil
+    and vim.fn.maparg("<Leader>Wj", "n"):find("WhSource", 1, true) ~= nil
+    and vim.fn.maparg("<Leader>Wo", "n"):find("WhOcclude", 1, true) ~= nil
+    and vim.fn.maparg("<Leader>Wx", "x"):find("WhExtract", 1, true) ~= nil
 )
 check(
   "Leader Wh 不评 hard",
   vim.fn.maparg("<Leader>Wh", "n") == ""
     and vim.fn.maparg("<Leader>Wh", "v") == ""
     and vim.fn.maparg("<Leader>Wh", "x") == ""
+)
+
+-- 8b. 可视选区直接摘录，原文留下 ==高亮==。
+local select_path = root .. "/选.md"
+vim.fn.writefile({ "前半要留下。后半不动。" }, select_path)
+vim.cmd("silent edit " .. vim.fn.fnameescape(select_path))
+vim.fn.setpos("'<", { 0, 1, 1, 0 })
+vim.fn.setpos("'>", { 0, 1, vim.fn.strlen("前半要留下。"), 0 })
+local picked = nil
+prev_notify = vim.notify
+vim.notify = function(msg, level, opts)
+  if type(msg) == "string" and msg:find("摘录", 1, true) then
+    picked = msg
+  end
+  return prev_notify(msg, level, opts)
+end
+wh.extract_visual()
+local until_pick = vim.uv.now() + 20000
+while picked == nil and vim.uv.now() < until_pick do
+  vim.wait(50)
+end
+vim.notify = prev_notify
+local selected = vim.fn.readfile(select_path)
+check(
+  "选区摘录留下高亮",
+  picked ~= nil and table.concat(selected, "\n"):find("==前半要留下。==", 1, true) ~= nil,
+  picked or table.concat(selected, "\n")
 )
 
 -- 9. 挖空：缓冲区遮住、翻牌、评分。无界面，不写真实库。

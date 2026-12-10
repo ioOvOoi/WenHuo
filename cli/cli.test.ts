@@ -307,7 +307,7 @@ test("extract 把高亮切成切片，带引用与来源", async () => {
   const slice = await readFile(join(root, parsed.created[0]), "utf8");
   assert.match(
     slice,
-    /^---\nwh: "[0-9a-f]{8}"\n---\n\n> 这句话要切开。\n\n来源：\[\[某文\]\]\n$/
+    /^---\nwh: "[0-9a-f]{8}"\n---\n\n> 这句话要切开。\n\n标题：某文\n出处：某文\n来源：\[\[某文\]\]\n$/
   );
 });
 

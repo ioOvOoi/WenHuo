@@ -44,6 +44,17 @@ export const COMMANDS = [
   "scan",
   "strand",
   "triage",
+  "auto-postpone",
+  "mercy",
+  "subset",
+  "browse",
+  "tree",
+  "stats",
+  "forget",
+  "remember",
+  "origin",
+  "draw",
+  "mark",
 ] as const;
 
 type Exact<A extends string, B extends string> = [Exclude<A, B>] extends [never]
@@ -129,6 +140,17 @@ export const JSON_FIELDS = {
   scan: ["invalid", "missingImage", "missingJson"],
   strand: ["id", "name", "path", "quota"],
   triage: ["from", "held", "id", "path", "retired", "tier"],
+  "auto-postpone": ["below", "days", "dryRun", "postponed", "skipped"],
+  mercy: ["days", "dryRun", "postponed", "skipped"],
+  subset: ["cleared", "count", "mode", "paths", "query"],
+  browse: ["filter", "notes"],
+  tree: ["roots"],
+  stats: ["done", "due", "leeches", "queued", "strands", "today"],
+  forget: ["due", "id", "path", "retired", "tail"],
+  remember: ["from", "id", "path", "retired"],
+  origin: ["id", "line", "parent", "parentPath", "path", "source", "title"],
+  draw: ["html", "image", "path", "saved"],
+  mark: ["cards", "created", "marked", "path"],
 } as const satisfies Record<
   (typeof COMMANDS)[number] | "finding" | "priorityDirectory",
   readonly string[]

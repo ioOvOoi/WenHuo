@@ -44,6 +44,8 @@ import {
   type Box,
 } from "../core/occlusion.ts";
 import { buildQueue, type QueueEntry } from "../core/queue.ts";
+import { citation } from "../core/reference.ts";
+import { matchesSubset, readSubset } from "../core/session.ts";
 import { READ_GRADE, readTopic } from "../core/schedule.ts";
 import { childrenOf, validateTree } from "../core/tree.ts";
 import {
@@ -77,21 +79,21 @@ function today(): string {
   return dayKey(Date.now());
 }
 
-function allIds(library: LoadedLibrary): Set<NoteId> {
+export function allIds(library: LoadedLibrary): Set<NoteId> {
   const ids = new Set<NoteId>();
   for (const note of library.notes) if (note.id) ids.add(note.id);
   for (const id of library.projection.states.keys()) ids.add(id);
   return ids;
 }
 
-function newId(taken: ReadonlySet<NoteId>): NoteId {
+export function newId(taken: ReadonlySet<NoteId>): NoteId {
   for (;;) {
     const id = randomBytes(4).toString("hex");
     if (!taken.has(id)) return id;
   }
 }
 
-function findNote(library: LoadedLibrary, target: string): Note {
+export function findNote(library: LoadedLibrary, target: string): Note {
   const wanted = target.replace(/\\/g, "/").replace(/^\.\//, "");
   const exact = library.notes.find((note) => note.path === wanted);
   if (exact) return exact;
@@ -108,7 +110,7 @@ function findNote(library: LoadedLibrary, target: string): Note {
 }
 
 /** 认领：没有 id 就地写一行。只写文件，不记事件。 */
-async function ensureId(
+export async function ensureId(
   root: string,
   library: LoadedLibrary,
   note: Note
@@ -126,7 +128,7 @@ async function ensureId(
  * 先有流水、后写文件。值没变就不碰文件。不写 stability / difficulty / reps。
  * priorityAlways：这次是人改了优先级，即使仍是缺省值 50 也写一行。
  */
-async function syncNote(
+export async function syncNote(
   root: string,
   notePath: string,
   due: string | null,
@@ -477,8 +479,8 @@ function bodyFromReadPoint(body: string): string {
   return mark === null ? body : body.slice(mark.end);
 }
 
-/** 今天的队列与新鲜切片，供 next 与 queue 共用。 */
-async function queueFor(
+/** 今天的队列与新鲜切片，供 next 与 queue 共用。子集和日末再练在配额之后再收一收。 */
+export async function queueFor(
   root: string,
   library: LoadedLibrary
 ): Promise<{
@@ -508,7 +510,41 @@ async function queueFor(
     shownToday,
     strandQuota: library.projection.strands,
   });
-  return { entries: built.entries, deferred: built.deferred, fresh };
+  let entries: QueueEntry[] = [...built.entries];
+  const session = await readSubset(root);
+  if (session?.mode === "outstanding") {
+    entries = entries.filter((entry) => {
+      const note = library.notes.find((candidate) => candidate.path === entry.path);
+      return note ? matchesSubset(session, note) : false;
+    });
+  } else if (session?.mode === "all") {
+    const matched = library.notes.filter((note) => matchesSubset(session, note));
+    const all: QueueEntry[] = [];
+    for (const note of matched) {
+      const state =
+        note.id === null ? undefined : library.projection.states.get(note.id);
+      const card =
+        note.id === null ? undefined : library.projection.cards.get(note.id);
+      if (state?.retired || card?.retired) continue;
+      if (note.id !== null && readToday.has(note.id)) continue;
+      all.push({
+        id: note.id,
+        path: note.path,
+        category: card ? "card" : state ? kindOf(state) : "article",
+        priority: card?.priority ?? state?.priority ?? DEFAULT_PRIORITY,
+        due: card?.due ?? state?.due ?? null,
+      });
+    }
+    all.sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      const da = a.due ?? day;
+      const db = b.due ?? day;
+      if (da !== db) return da < db ? -1 : 1;
+      return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+    });
+    entries = all;
+  }
+  return { entries, deferred: built.deferred, fresh };
 }
 
 /** `wh next`：读队列第一条，不用打路径。 */
@@ -815,6 +851,8 @@ export interface ExtractFlags {
   readonly one?: boolean;
   readonly dryRun?: boolean;
   readonly root?: string;
+  /** 由 wh mark 收走结果，自己不再打印。 */
+  readonly sink?: { created: string[]; cards: string[] };
 }
 
 export async function commandExtract(
@@ -855,6 +893,7 @@ export async function commandExtract(
   const chosen = flags.one ? pending.slice(0, 1) : pending;
 
   if (chosen.length === 0) {
+    if (flags.sink) return 0;
     if (isJson()) {
       // 与下方同一套键。缺 dryRun 时，同一命令会有两套 --json。
       emitJson({
@@ -880,7 +919,7 @@ export async function commandExtract(
     taken.add(id);
     const relative = join(relativeFolder, `切片-${id}.md`).replace(/\\/g, "/");
     const quoted = normalizeQuoted(mark.text);
-    const text = `---\n${idLine(id)}\n---\n\n${quoted}\n\n来源：[[${stem}]]\n`;
+    const text = `---\n${idLine(id)}\n---\n\n${quoted}\n\n${citation(note.body, stem)}`;
     created.push(relative);
     if (flags.dryRun) {
       const planned = await writeClozeCards(
@@ -889,7 +928,7 @@ export async function commandExtract(
         { id, body: quoted, path: relative },
         at,
         taken,
-        { dryRun: true }
+        { dryRun: true, citeBody: note.body, citeStem: stem }
       );
       cards.push(...planned.created);
       continue;
@@ -916,12 +955,18 @@ export async function commandExtract(
       library,
       { id, body: quoted, path: relative },
       at,
-      taken
+      taken,
+      { citeBody: note.body, citeStem: stem }
     );
     at = written.nextAt;
     cards.push(...written.created);
   }
 
+  if (flags.sink) {
+    flags.sink.created.push(...created);
+    flags.sink.cards.push(...cards);
+    return 0;
+  }
   if (isJson()) {
     emitJson({
       parent: parentId,
@@ -958,7 +1003,7 @@ function isGrade(value: string): value is Grade {
 }
 
 /** 新事件的时间不早于流水里已有的任何一条。 */
-function stamp(library: LoadedLibrary): number {
+export function stamp(library: LoadedLibrary): number {
   let at = Date.now();
   for (const event of library.events) {
     if (event.at >= at) at = event.at + 1;
@@ -1036,7 +1081,7 @@ async function writeClozeCards(
   source: ClozeSource,
   at: number,
   taken: Set<NoteId>,
-  options: { dryRun?: boolean } = {}
+  options: { dryRun?: boolean; citeBody?: string; citeStem?: string } = {}
 ): Promise<{ created: string[]; skipped: number; nextAt: number }> {
   if (library.projection.cards.has(source.id)) {
     return { created: [], skipped: 0, nextAt: at };
@@ -1076,7 +1121,7 @@ async function writeClozeCards(
     );
     created.push(relative);
     if (options.dryRun) continue;
-    const text = `---\n${idLine(id)}\nwh-kind: card\n---\n\n${passage}\n\n来源：[[${stem}]]\n`;
+    const text = `---\n${idLine(id)}\nwh-kind: card\n---\n\n${passage}\n\n${citation(options.citeBody ?? source.body, options.citeStem ?? stem)}`;
     await writeFile(join(root, relative), text, "utf8");
     await appendEvent(root, {
       kind: "card",
@@ -1727,7 +1772,8 @@ export async function commandOcclude(
     const id = newId(taken);
     taken.add(id);
     const path = `${folder}/卡片-${marker}-${id}.md`;
-    const text = `---\n${idLine(id)}\nwh-kind: card\n---\n\n![[${basename(image)}]]\n\n遮挡 ${marker}\n\n来源：[[${stem}]]\n`;
+    const hostBody = hosts.length === 1 ? (hosts[0] as Note).body : "";
+    const text = `---\n${idLine(id)}\nwh-kind: card\n---\n\n![[${basename(image)}]]\n\n遮挡 ${marker}\n\n${citation(hostBody, stem)}`;
     await writeFile(join(root, path), text, "utf8");
     await appendEvent(root, {
       kind: "card",

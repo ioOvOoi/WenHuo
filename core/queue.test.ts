@@ -317,6 +317,48 @@ test("两条线按名字交错，而不是先取完一条", () => {
   );
 });
 
+test("同优先级、同到期日，先加入的在前，路径退到最后", () => {
+  const notes = [note("b.md", "b"), note("a.md", "a")];
+  assert.deepEqual(
+    paths({
+      notes,
+      states: states(
+        st("a", { joinedAt: 2, due: TODAY }),
+        st("b", { joinedAt: 1, due: TODAY })
+      ),
+    }),
+    ["b.md", "a.md"]
+  );
+});
+
+test("优先级仍压过加入顺序", () => {
+  const notes = [note("早.md", "early"), note("急.md", "urgent")];
+  assert.deepEqual(
+    paths({
+      notes,
+      states: states(
+        st("early", { priority: 50, joinedAt: 1, due: TODAY }),
+        st("urgent", { priority: 10, joinedAt: 9, due: TODAY })
+      ),
+    }),
+    ["急.md", "早.md"]
+  );
+});
+
+test("忘记过的排到同优先级末尾", () => {
+  const notes = [note("忘.md", "tail"), note("常.md", "keep")];
+  assert.deepEqual(
+    paths({
+      notes,
+      states: states(
+        st("tail", { tail: true, priority: 50, due: TODAY }),
+        st("keep", { priority: 50, due: TODAY })
+      ),
+    }),
+    ["常.md", "忘.md"]
+  );
+});
+
 test("不同 id 的笔记互不影响", () => {
   const notes = [note("a.md", "a"), note("b.md", "b")];
   assert.deepEqual(

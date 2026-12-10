@@ -58,6 +58,16 @@ require("wh").setup({
 | `:WhReview`    | 复习一张到期卡片。题面在临时缓冲区里，答案不在           |
 | `:WhFlip`      | 揭开刚读或刚复习的答案，放进临时缓冲区                   |
 | `:WhGrade`     | 给刚揭开的卡片打分：`:WhGrade good`                      |
+| `:WhOnward`    | 题面时翻牌；答案揭开后评 good 并读下一条；否则下一条     |
+| `:WhSource`    | 从当前卡片或切片回到父笔记的那一行                       |
+| `:WhDraw`      | 给当前图片在本机画框，写回旁边的 json                    |
+| `:WhOcclude`   | 把当前图片的框收成遮挡卡                                 |
+| `:WhScan`      | 检查有图没 json、有 json 没图                            |
+| `:WhTriage`    | 分诊当前笔记：`:WhTriage today`                          |
+| `:WhStrand`    | 把当前笔记放进一条线：`:WhStrand 长文`                   |
+| `:WhExtract`   | 把可视选区包成 `==高亮==` 并摘录                         |
+| `:WhStats`     | 今日到期、队列、完成、顽固                               |
+| `:WhBrowse`    | 列出库里的笔记                                           |
 
 `setup` 会挂上这组键。前缀是大写 `<Leader>W`，因为 AstroNvim 的 `<Leader>w` 是窗口组。
 
@@ -77,6 +87,16 @@ require("wh").setup({
 | `<Leader>Ws` | `:WhGrade hard`  | 生疏。不占用 `<Leader>Wh`                 |
 | `<Leader>Wg` | `:WhGrade good`  | 记得                                      |
 | `<Leader>We` | `:WhGrade easy`  | 容易                                      |
+| `<Leader>Wy` | `:WhOnward`      | 继续：翻牌，或评 good 后下一条            |
+| `<Leader>Wj` | `:WhSource`      | 回到父笔记                                |
+| `<Leader>Wb` | `:WhDraw`        | 给当前图片画框                            |
+| `<Leader>Wo` | `:WhOcclude`     | 收成遮挡卡                                |
+| `<Leader>Wz` | `:WhScan`        | 检查图和 json                             |
+| `<Leader>Wu` | `:WhStats`       | 今日到期与完成                            |
+| `<Leader>Wv` | `:WhBrowse`      | 列出笔记                                  |
+| `<Leader>Wt` | `:WhTriage `     | 停在命令行，自己填档                      |
+| `<Leader>Wm` | `:WhStrand `     | 停在命令行，自己填线的名字                |
+| `<Leader>Wx` | `:WhExtract`     | 可视模式：选区直接摘录，原文留下高亮      |
 | `<Leader>Wh` | （不绑定）       | 留给 `==当前词或选区==`。插件不设这个键。 |
 
 打开笔记时，缓冲区里的 `{{cN::答案}}` 会被遮成 `[…]`，文字本身不改。围栏和行内代码里的不遮。翻牌与评分走上面的命令，不在文件里把答案删掉再写回来。
@@ -87,7 +107,7 @@ require("wh").setup({
 
 **`--at` 的行号按文件算，frontmatter 也算。** `:WhPoint` 传的就是 buffer 行号，所以两边对得上。落到 frontmatter 里会报错（`阅读点只能记在正文里`），不会把 `<!-- wh-point -->` 插到 `---` 中间。
 
-**`wh cut` 不造高亮。** 它只把正文里已有的 `==这样==` 切成切片（ADR 0031）。一片也没切出来，说明这一段里没有手打的高亮，不是命令坏了。
+**`wh cut` 不造高亮。** 它只把正文里已有的 `==这样==` 切成切片（ADR 0031）。一片也没切出来，说明这一段里没有高亮，不是命令坏了。可视模式 `<Leader>Wx` 会让 `wh mark` 把选区包成高亮再摘录，原文留着 `==`。
 
 ## 自检
 
@@ -100,10 +120,11 @@ nvim --headless --clean "+luafile nvim/selftest.lua"
 在仓库根执行。脚本自己造一片临时库（`$TMP` 下的随机目录）、自己写笔记、
 自己跑 `wh init`，跑完删掉。连跑两次结果一样，不需要预先准备任何东西。
 
-它跑 38 项检查：`queue` / `read` / `point --at` / `extract` / `later` / `done` 的 JSON
+它跑 49 项检查：`queue` / `read` / `point --at` / `extract` / `later` / `done` 的 JSON
 （`done` 要带回路径，`:WhDone` 的提示用这个路径）、行号落在 frontmatter 里会报错、
 找不到笔记时报错、命令都注册了、键位是大写 `<Leader>W`、`<Leader>Wh` 不占用、
-`<Leader>Ws` 评 hard、挖空遮住后能翻牌评分。**不碰真实 vault。**
+`<Leader>Ws` 评 hard、`<Leader>Wy` 继续、`<Leader>Wx` 选区摘录后原文留下高亮、
+挖空遮住后能翻牌评分。**不碰真实 vault。**
 
 要指定目录就跑：
 
@@ -119,9 +140,9 @@ nvim --headless --clean "+luafile nvim/selftest.lua"
 
 ```
 nvim/
-├── lua/wh/init.lua   命令与流程，223 行
-├── lua/wh/cli.lua    调 wh 的唯一入口，55 行
-├── lua/wh/ui.lua     浮动窗队列，68 行
+├── lua/wh/init.lua   命令与流程
+├── lua/wh/cli.lua    调 wh 的唯一入口
+├── lua/wh/ui.lua     浮动窗队列
 ├── selftest.lua      无界面自检
 └── README.md         这份
 ```

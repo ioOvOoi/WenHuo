@@ -25,6 +25,20 @@ import {
   commandTriage,
   commandBox,
 } from "./commands.ts";
+import {
+  commandAutoPostpone,
+  commandBrowse,
+  commandDraw,
+  commandForget,
+  commandMark,
+  commandMercy,
+  commandOrigin,
+  commandPostponeBatch,
+  commandRemember,
+  commandStats,
+  commandSubset,
+  commandTree,
+} from "./more.ts";
 import { out, raw, setJsonMode } from "./render.ts";
 import { CliError } from "./store.ts";
 
@@ -58,6 +72,23 @@ const HELP = `文火 wh —— 把一本 Markdown 库变成一条可读完的队
   wh extract <笔记>                 切指定一篇的高亮
   wh priority <笔记|目录> <0-100>    改优先级；目录形式默认只报不写
   wh retire <笔记>                  了结指定一篇
+
+过载、子集、回源：
+  wh auto-postpone [--below N] [--days D] [--dry-run]
+                                    只推迟昨天及更早、且优先级数字大于等于 N 的积压。不碰今天队列里的
+  wh mercy --days N [--dry-run]     把积压均匀铺到接下来 N 天。今天已推迟过的不再动
+  wh later --path <前缀> [--below N] [--days D] [--dry-run]
+                                    按范围批量推迟，今天队列里的留下
+  wh subset --path <前缀> | --parent <笔记> | --search <词> [--mode outstanding|all]
+  wh subset --clear                 退出子集。wh next 只从当前子集取
+  wh browse [--due] [--leech] [--strand 名] [--tier 档]
+  wh tree                           按父关系看只读的树
+  wh stats                          今日到期、完成、顽固、线配额
+  wh origin [笔记]                  从卡片或切片回到父笔记的那一行
+  wh forget <笔记>                  清掉记忆，排到同优先级末尾
+  wh remember <笔记>                把了结或丢弃的召回队列，id 不变
+  wh mark <笔记> --text <选区>      把选区包成 ==高亮== 再摘录
+  wh draw <图片> [--html-only]      本机画框，写回图片旁的 json
 
 看清库的状态：
   wh init                           建 .WenHuo 与两个空流水
@@ -96,7 +127,11 @@ function parse(argv: readonly string[]): Parsed {
       name === "one" ||
       name === "dry-run" ||
       name === "yes" ||
-      name === "off"
+      name === "off" ||
+      name === "clear" ||
+      name === "html-only" ||
+      name === "due" ||
+      name === "leech"
     ) {
       flags.set(name, true);
       continue;
@@ -121,6 +156,24 @@ function rootOptions(parsed: Parsed): { root?: string } {
   return value === undefined ? {} : { root: value };
 }
 
+function str(
+  parsed: Parsed,
+  name: string
+): Record<string, string> {
+  const value = parsed.flags.get(name);
+  return typeof value === "string" ? { [name]: value } : {};
+}
+
+function num(parsed: Parsed, name: string): Record<string, number> {
+  const value = parsed.flags.get(name);
+  if (typeof value !== "string") return {};
+  const parsedNumber = Number(value);
+  if (!Number.isFinite(parsedNumber)) {
+    throw new CliError(`--${name} 需要一个数字。`);
+  }
+  return { [name]: parsedNumber };
+}
+
 function need(parsed: Parsed, index: number, hint: string): string {
   const value = parsed.positional[index];
   if (value === undefined) throw new CliError(`缺少参数：${hint}`);
@@ -135,6 +188,32 @@ export const DISPATCH: Record<string, CommandHandler> = {
   cut: (cwd, parsed) => commandCut(cwd, rootOptions(parsed)),
   done: (cwd, parsed) => commandDone(cwd, rootOptions(parsed)),
   later: (cwd, parsed) => {
+    const batch =
+      parsed.flags.has("path") ||
+      parsed.flags.has("below") ||
+      parsed.flags.has("strand") ||
+      parsed.flags.has("tier") ||
+      parsed.flags.has("due") ||
+      parsed.flags.has("leech");
+    if (batch) {
+      const rawDays = parsed.positional[0];
+      const fromPositional =
+        rawDays === undefined ? undefined : Number(rawDays);
+      return commandPostponeBatch(cwd, {
+        ...rootOptions(parsed),
+        ...str(parsed, "path"),
+        ...num(parsed, "below"),
+        ...num(parsed, "days"),
+        ...str(parsed, "strand"),
+        ...str(parsed, "tier"),
+        ...(parsed.flags.has("due") ? { due: true } : {}),
+        ...(parsed.flags.has("leech") ? { leech: true } : {}),
+        ...(parsed.flags.has("dry-run") ? { dryRun: true } : {}),
+        ...(fromPositional !== undefined && Number.isFinite(fromPositional)
+          ? { days: fromPositional }
+          : {}),
+      });
+    }
     const rawDays = parsed.positional[0];
     const days = rawDays === undefined ? 1 : Number(rawDays);
     if (!Number.isFinite(days))
@@ -240,6 +319,54 @@ export const DISPATCH: Record<string, CommandHandler> = {
       need(parsed, 1, "笔记路径"),
       rootOptions(parsed)
     ),
+  "auto-postpone": (cwd, parsed) =>
+    commandAutoPostpone(cwd, {
+      ...rootOptions(parsed),
+      ...num(parsed, "below"),
+      ...num(parsed, "days"),
+      ...(parsed.flags.has("dry-run") ? { dryRun: true } : {}),
+    }),
+  mercy: (cwd, parsed) =>
+    commandMercy(cwd, {
+      ...rootOptions(parsed),
+      ...num(parsed, "days"),
+      ...(parsed.flags.has("dry-run") ? { dryRun: true } : {}),
+    }),
+  subset: (cwd, parsed) =>
+    commandSubset(cwd, {
+      ...rootOptions(parsed),
+      ...str(parsed, "path"),
+      ...str(parsed, "parent"),
+      ...str(parsed, "search"),
+      ...str(parsed, "mode"),
+      ...(parsed.flags.has("clear") ? { clear: true } : {}),
+    }),
+  browse: (cwd, parsed) =>
+    commandBrowse(cwd, {
+      ...rootOptions(parsed),
+      ...(parsed.flags.has("due") ? { due: true } : {}),
+      ...(parsed.flags.has("leech") ? { leech: true } : {}),
+      ...str(parsed, "strand"),
+      ...str(parsed, "tier"),
+    }),
+  tree: (cwd, parsed) => commandTree(cwd, rootOptions(parsed)),
+  stats: (cwd, parsed) => commandStats(cwd, rootOptions(parsed)),
+  forget: (cwd, parsed) =>
+    commandForget(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed)),
+  remember: (cwd, parsed) =>
+    commandRemember(cwd, need(parsed, 0, "笔记路径"), rootOptions(parsed)),
+  origin: (cwd, parsed) =>
+    commandOrigin(cwd, parsed.positional[0], rootOptions(parsed)),
+  draw: (cwd, parsed) =>
+    commandDraw(cwd, need(parsed, 0, "图片路径"), {
+      ...rootOptions(parsed),
+      ...(parsed.flags.has("html-only") ? { htmlOnly: true } : {}),
+    }),
+  mark: (cwd, parsed) =>
+    commandMark(cwd, need(parsed, 0, "笔记路径"), {
+      ...rootOptions(parsed),
+      ...str(parsed, "text"),
+    }),
 };
 
 export async function run(argv: readonly string[]): Promise<number> {

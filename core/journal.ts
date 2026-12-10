@@ -140,6 +140,21 @@ export interface TriageEvent {
   readonly from: string | null;
 }
 
+/** 忘掉记忆状态，排到同优先级末尾重学。不是了结。 */
+export interface ForgetEvent {
+  readonly kind: "forget";
+  readonly at: number;
+  readonly id: NoteId;
+}
+
+/** 把已了结或稍后的笔记召回队列。记忆状态保留。 */
+export interface RememberEvent {
+  readonly kind: "remember";
+  readonly at: number;
+  readonly id: NoteId;
+  readonly from: string;
+}
+
 export type Event =
   | ReadEvent
   | ExtractEvent
@@ -153,7 +168,9 @@ export type Event =
   | FlipEvent
   | StrandEvent
   | AssignEvent
-  | TriageEvent;
+  | TriageEvent
+  | ForgetEvent
+  | RememberEvent;
 
 export function fileFor(event: Event): typeof REVLOG | typeof READLOG {
   return event.kind === "grade" ? REVLOG : READLOG;
